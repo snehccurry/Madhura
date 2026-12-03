@@ -28,7 +28,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from madhura import __version__
 from madhura.data.settings import CHECKIN_INTERVALS
-from madhura.platform import IS_MAC, IS_WINDOWS, autostart
+from madhura.platform import IS_WINDOWS, autostart
 from madhura.ui import dialogs, fonts, theme
 from madhura.ui.pages._settings_kit import (
     NUDGE_EXPLANATIONS,
@@ -66,6 +66,8 @@ log = logging.getLogger(__name__)
 
 MAX_WIDTH = 720
 RESET_PHRASE = "reset"
+#: Typed to leave strict mode during work hours.
+LEAVE_STRICT_PHRASE = "leave strict"
 GROUP_TITLES: tuple[str, ...] = (
     "Focus",
     "Check-ins",
@@ -86,7 +88,7 @@ _SOUND_ROWS = (
     ("sound_complete", "Session complete", None),
     ("sound_break_over", "Break over", None),
     ("sound_habit", "Habit reminders", None),
-    ("sound_nudge", "Nudges", "Gentle nudges stay silent unless this is on."),
+    ("sound_nudge", "Nudges", "Gentle and firm nudges stay silent unless this is on. Strict ones always sound."),
 )
 _KEYBOARD_TEST_DELAY_MS = 450
 #: Theme/accent re-style every widget (~0.5 s): arrowing across the options applies only where
@@ -260,6 +262,33 @@ class SettingsPage(PageScroll):
         self._syncers[key] = lambda k=key, w=stepper: w.set_value(int(self._get(k)))
         return self._row(group, key, title, description, stepper)
 
+    def _step(self, group: SettingsGroup, key: str, title: str, description: str | None, lo: int, hi: int, step: int) -> SettingsRow:
+        stepper = Stepper(lo, hi, step, int(self._get(key)), " min")
+        stepper.valueChanged.connect(lambda v, k=key, s=step: self._set(k, int(round(v / s)) * s))
+        self._syncers[key] = lambda k=key, w=stepper: w.set_value(int(self._get(k)))
+        return self._row(group, key, title, description, stepper)
+
+    def request_nudge_mode(self, mode: Any) -> None:
+        """Switch the nudge mode. Leaving strict mode during work hours asks you to type
+        :data:`LEAVE_STRICT_PHRASE` first, so it takes a deliberate choice."""
+        mode = str(mode)
+        current = self._get("nudge_mode")
+        nudges = self._ctx.nudges
+        if current == "strict" and mode != "strict" and nudges is not None and nudges.in_work_hours_now():
+            sheet = ConfirmSheet(
+                "Leave strict mode?",
+                "You're inside your work hours. Strict mode is there for moments like this one. "
+                f"To switch anyway, type “{LEAVE_STRICT_PHRASE}”.",
+                "Leave strict mode",
+                danger=True,
+                type_to_confirm=LEAVE_STRICT_PHRASE,
+            )
+            sheet.accepted.connect(lambda m=mode: self._set("nudge_mode", m))
+            sheet.rejected.connect(lambda: self._syncers["nudge_mode"]())
+            self._show_sheet(sheet, danger=True, phrase=LEAVE_STRICT_PHRASE)
+            return
+        self._set("nudge_mode", mode)
+
     def _toast(
         self, text: str, kind: str = "info", action_text: str | None = None, on_action: Callable[[], object] | None = None
     ) -> None:
@@ -348,14 +377,15 @@ class SettingsPage(PageScroll):
 
     def _build_accountability(self) -> None:
         g = self._group("Accountability", "Between blocks, during work hours, Madhura can nudge you to plan the next one.")
-        self.nudge_row = self._segmented(
-            g,
-            "nudge_mode",
-            "Nudges",
-            NUDGE_EXPLANATIONS.get(self._get("nudge_mode"), ""),
-            [("off", "Off"), ("gentle", "Gentle"), ("firm", "Firm")],
+        seg = SegmentedControl(
+            [("off", "Off"), ("gentle", "Gentle"), ("firm", "Firm"), ("strict", "Strict")], self._get("nudge_mode"), size="sm"
         )
+        seg.valueChanged.connect(self.request_nudge_mode)
+        self._syncers["nudge_mode"] = lambda w=seg: w.set_value(self._get("nudge_mode"))
+        self.nudge_row = self._row(g, "nudge_mode", "Nudges", NUDGE_EXPLANATIONS.get(self._get("nudge_mode"), ""), seg)
         self._int_stepper(g, "nudge_idle_minutes", "Nudge after", "Minutes between blocks before the first nudge.", 1, 60, " min")
+        self._step(g, "rest_budget_minutes", "Rest budget", "Strict mode: rest you can log per day, breaks included.", 0, 240, 5)
+        self._step(g, "rest_max_minutes", "Longest rest", "Strict mode: the most one rest can be.", 5, 30, 5)
 
         days = DayChips(int(self._get("work_days")))
         days.maskChanged.connect(lambda m: self._set("work_days", int(m)))
@@ -526,11 +556,7 @@ class SettingsPage(PageScroll):
         self.repair_button.setVisible(supported and state == "needs_repair")
         tone: str | None = None
         if not supported:
-            text = (
-                "Not available on macOS yet — add Madhura in System Settings › General › Login Items."
-                if IS_MAC
-                else "Not available on this system."
-            )
+            text = "Not available on this system."
         elif state == "disabled_by_os":
             text = (
                 "Disabled in Windows startup settings. Turn it on to allow it again."
@@ -841,6 +867,8 @@ class SettingsPage(PageScroll):
             self.rows[key].setEnabled(breaks)
         mode = self._get("nudge_mode")
         self.rows["nudge_idle_minutes"].setEnabled(mode != "off")
+        for key in ("rest_budget_minutes", "rest_max_minutes"):
+            self.rows[key].setEnabled(mode == "strict")
         self.nudge_row.set_description(NUDGE_EXPLANATIONS.get(mode, ""))
         self.work_hours_row.set_description(work_hours_hint(self._get("work_start"), self._get("work_end")))
 

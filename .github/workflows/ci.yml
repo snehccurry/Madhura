@@ -1,7 +1,8 @@
-# Tests on Linux (Python 3.10 + 3.13) and Windows; the Windows build (PyInstaller, one folder,
-# zipped) on pushes to main, v* tags and manual runs; a GitHub release with that zip for v* tags.
+# Tests on Linux (Python 3.10 + 3.13), Windows and macOS; the desktop builds (PyInstaller) for
+# Windows (zip), macOS (Madhura.app, zipped) and Linux (tar.gz) on pushes to main, v* tags and
+# manual runs; a GitHub release with all three for v* tags.
 #
-# Every build is checked with `Madhura.exe --self-test`: a headless run of the whole app on a
+# Every build is checked with `Madhura --self-test`: a headless run of the whole app on a
 # throwaway data folder that fails when a module, page or asset is missing (madhura/selftest.py).
 name: CI
 
@@ -114,9 +115,50 @@ jobs:
       - name: Self-test
         run: python -m madhura --self-test
 
+  test-macos:
+    name: Tests (macOS, Python 3.13)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      # Logic, platform integration (idle time, launch at login) and strict mode; widget-level
+      # UI tests run on Linux, where the offscreen platform's fonts and metrics are stable.
+      - name: Run the platform tests
+        run: >-
+          python -m pytest -q
+          tests/test_core_checkins.py
+          tests/test_core_clock_days.py
+          tests/test_core_models.py
+          tests/test_core_nudges_streaks.py
+          tests/test_core_paths.py
+          tests/test_core_platform.py
+          tests/test_data_db.py
+          tests/test_data_repository.py
+          tests/test_data_settings.py
+          tests/test_engine.py
+          tests/test_engine_restore.py
+          tests/test_h_core_habits.py
+          tests/test_o_strict.py
+          tests/test_s_autostart.py
+          tests/test_services_notifier_attention.py
+          tests/test_services_single_instance.py
+
+      - name: Self-test
+        run: python -m madhura --self-test
+
   build-windows:
     name: Windows build
-    needs: [test, test-windows]
+    needs: [test, test-windows, test-macos]
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
@@ -173,9 +215,115 @@ jobs:
           if-no-files-found: error
           compression-level: 0  # already a zip
 
+  build-macos:
+    name: macOS build
+    needs: [test, test-windows, test-macos]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    runs-on: macos-latest  # Apple silicon (arm64)
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm madhura.spec
+
+      - name: Self-test the build
+        run: |
+          report="$RUNNER_TEMP/self-test.txt"
+          status=0
+          dist/Madhura.app/Contents/MacOS/Madhura --self-test "$report" || status=$?
+          [ -f "$report" ] && cat "$report"
+          exit $status
+
+      - name: Package
+        id: package
+        run: |
+          version=$(python -c "import madhura; print(madhura.__version__)")
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match madhura.__version__ ($version)"; exit 1
+          fi
+          plist_version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" dist/Madhura.app/Contents/Info.plist)
+          [ "$plist_version" = "$version" ] || { echo "Info.plist says $plist_version"; exit 1; }
+          name="Madhura-$version-macos-arm64"
+          ditto -c -k --sequesterRsrc --keepParent dist/Madhura.app "$name.zip"
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: ${{ steps.package.outputs.artifact }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  build-linux:
+    name: Linux build
+    needs: [test, test-windows, test-macos]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-22.04  # an older glibc, so the build runs on more distributions
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install the Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm madhura.spec
+
+      - name: Self-test the build
+        run: dist/Madhura/Madhura --self-test
+
+      - name: Package
+        id: package
+        run: |
+          version=$(python -c "import madhura; print(madhura.__version__)")
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match madhura.__version__ ($version)"; exit 1
+          fi
+          install -m 755 packaging/linux/install.sh dist/Madhura/install.sh
+          name="Madhura-$version-linux-x64"
+          tar -C dist -czf "$name.tar.gz" Madhura
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: ${{ steps.package.outputs.artifact }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: GitHub release
-    needs: build-windows
+    needs: [build-windows, build-macos, build-linux]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -184,12 +332,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.build-windows.outputs.artifact }}
+          pattern: Madhura-*
+          merge-multiple: true
           path: release
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: release/*.zip
+          files: |
+            release/*.zip
+            release/*.tar.gz
           fail_on_unmatched_files: true
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

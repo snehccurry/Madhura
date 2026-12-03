@@ -42,7 +42,7 @@ THEMES = ("system", "dark", "light")
 ACCENTS = ("indigo", "teal", "rose", "amber", "violet")
 TIME_FORMATS = ("system", "24h", "12h")
 AFTER_START = ("mini", "stay")
-NUDGE_MODES = ("off", "gentle", "firm")
+NUDGE_MODES = ("off", "gentle", "firm", "strict")
 PILL_MODES = ("hidden", "always", "never")
 CHECKIN_INTERVALS = (5, 7, 10, 15, 20, 30)
 CHECKIN_TIMEOUTS = (30, 60, 120)
@@ -73,6 +73,8 @@ class Settings:
     work_days: int = 31
     work_start: str = "09:00"
     work_end: str = "18:00"
+    rest_budget_minutes: int = 45
+    rest_max_minutes: int = 15
     pill_mode: str = "hidden"
     pill_show_seconds: bool = False
     sound_volume: int = 40
@@ -158,6 +160,8 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "work_days": _int_range(0, 127),
     "work_start": _hhmm,
     "work_end": _hhmm,
+    "rest_budget_minutes": _int_range(0, 240, multiple=5),
+    "rest_max_minutes": _int_range(5, 30, multiple=5),
     "pill_mode": _choice(PILL_MODES),
     "pill_show_seconds": _is_bool,
     "sound_volume": _int_range(0, 100),

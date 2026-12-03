@@ -18,6 +18,11 @@ log today, not snoozed, not satisfied by focus time).
   ``day_changed``, habits with ``focus_minutes`` get 'done' for the day when that logical day's
   counted focus minutes (filtered by the habit's project, case-insensitive) reach the target.
 
+**Strict mode** (``nudge_mode == "strict"``) makes reminders stick: no snooze (the button is gone
+and :meth:`snooze` is refused, earlier snoozes are ignored), the panel can't be closed, the
+lateness cap doesn't apply (an overdue habit is still reminded the same day) and the chime repeats
+every :data:`STRICT_REPEAT_SECONDS` until each listed habit is done or skipped.
+
 Records go through ``repo.set_habit_status`` followed by ``events.data_changed('habits')``.
 """
 
@@ -39,7 +44,7 @@ if TYPE_CHECKING:
     from madhura.context import AppContext
     from madhura.ui.overlays.habit_reminder_popup import HabitReminderPopup, ReminderItem
 
-__all__ = ["HabitReminderService", "SNOOZES_KEY", "CHECK_INTERVAL_MS", "HOLD_ATTENTION"]
+__all__ = ["HabitReminderService", "SNOOZES_KEY", "CHECK_INTERVAL_MS", "HOLD_ATTENTION", "STRICT_REPEAT_SECONDS"]
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +53,8 @@ CHECK_INTERVAL_MS = 30_000
 STARTUP_DELAY_MS = 1_500
 #: Attention states that hold every reminder back.
 HOLD_ATTENTION = ("busy", "quiet", "away")
+#: Strict mode: the chime repeats this often while reminders are left unanswered.
+STRICT_REPEAT_SECONDS = 5 * 60
 
 
 class HabitReminderService(QObject):
@@ -71,6 +78,7 @@ class HabitReminderService(QObject):
         self._snoozes: dict[int, dict[str, Any]] = self._load_snoozes()
         self._prune_snoozes(self._day)
         self._closing_quietly = False
+        self._last_chime: float | None = None
         self.popup: HabitReminderPopup | None = None
 
         self._timer = QTimer(self)
@@ -162,8 +170,17 @@ class HabitReminderService(QObject):
         self._held.pop(hid, None)
         ctx.events.data_changed.emit("habits")
 
+    @property
+    def strict(self) -> bool:
+        """True in strict mode: no snoozing, no closing, repeating chime."""
+        return self._ctx.settings.get("nudge_mode") == "strict"
+
     def snooze(self, habit_id: int, minutes: int = hcore.SNOOZE_MINUTES) -> None:
-        """Snooze *habit_id* for *minutes* (counts toward the 3-per-day cap; persisted)."""
+        """Snooze *habit_id* for *minutes* (counts toward the 3-per-day cap; persisted). Refused
+        in strict mode."""
+        if self.strict:
+            log.info("Strict mode: habit snooze refused")
+            return
         ctx = self._ctx
         hid = int(habit_id)
         today = ctx.today()
@@ -228,9 +245,10 @@ class HabitReminderService(QObject):
         auto_done = self._auto_done(habits.values(), today)
         new: list[int] = []
         ordered = sorted(habits.values(), key=lambda h: hcore.sort_key(h, day_start_hour=dsh))
+        strict = self.strict
         for h in ordered:
             snooze = self._snoozes.get(h.id)
-            if snooze is not None and snooze["date"] != today:
+            if snooze is not None and (snooze["date"] != today or strict):
                 snooze = None
             label = hcore.due_status(
                 h,
@@ -248,7 +266,7 @@ class HabitReminderService(QObject):
             if h.id not in self._first_seen:
                 late = hcore.minutes_late(h, now, day_start_hour=dsh)
                 self._first_seen[h.id] = late > hcore.LATENESS_CAP_MINUTES
-            if self._first_seen[h.id] or h.id in self._shown or h.id in self._held:
+            if (self._first_seen[h.id] and not strict) or h.id in self._shown or h.id in self._held:
                 continue
             self._held[h.id] = today
             new.append(h.id)
@@ -257,9 +275,27 @@ class HabitReminderService(QObject):
         for hid in [i for i in self._shown if i not in habits]:
             del self._shown[hid]
         self._deliver(habits, now)
+        self._repeat_chime()
         if new:
             self.reminders_changed.emit()
         return new
+
+    def _repeat_chime(self) -> None:
+        """Strict mode: chime again while the panel waits for an answer."""
+        popup = self.popup
+        if not self.strict or popup is None or not popup.is_open() or popup.is_confirming() or not self._shown:
+            return
+        now = self._ctx.clock.time()
+        if self._last_chime is not None and now - self._last_chime < STRICT_REPEAT_SECONDS:
+            return
+        if self._last_chime is None:
+            self._last_chime = now
+            return
+        self._last_chime = now
+        try:
+            self._ctx.sound.play("habit")
+        except Exception:  # noqa: BLE001 - sound must never break reminders
+            log.debug("Habit sound failed", exc_info=True)
 
     def _roll_day(self, today: date) -> None:
         if today == self._day:
@@ -383,6 +419,7 @@ class HabitReminderService(QObject):
             self._closing_quietly = False
             popup.present()
         if play:
+            self._last_chime = self._ctx.clock.time()
             try:
                 self._ctx.sound.play("habit")
             except Exception:  # noqa: BLE001 - sound must never break reminders
@@ -464,6 +501,10 @@ class HabitReminderService(QObject):
         ctx = self._ctx
         if not self._shown or ctx.repo.closed or ctx.flags.get("quitting") or ctx.flags.get("shut_down"):
             self._shown.clear()
+            return
+        if self.strict:
+            # Strict: closing is not an answer. The next check shows the panel again.
+            self._soon.start(0)
             return
         # Closing the panel = snooze 15 min for everything it listed.
         for hid in list(self._shown):

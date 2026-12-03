@@ -170,7 +170,54 @@ def test_nudge_mode_explanations(s_shell: AppContext) -> None:
     assert not page.rows["nudge_idle_minutes"].isEnabled()
     s_shell.settings.update(nudge_mode="gentle")
     assert seg.value() == "gentle" and page.rows["nudge_idle_minutes"].isEnabled()
-    assert set(NUDGE_EXPLANATIONS) == {"off", "gentle", "firm"}
+    assert set(NUDGE_EXPLANATIONS) == {"off", "gentle", "firm", "strict"}
+    assert not page.rows["rest_budget_minutes"].isEnabled()
+    key(seg, K.Key_End)
+    assert _get(s_shell, "nudge_mode") == "strict"
+    assert "No snoozing" in desc.text()
+    assert page.rows["rest_budget_minutes"].isEnabled() and page.rows["rest_max_minutes"].isEnabled()
+
+
+def test_leaving_strict_in_work_hours_asks_to_type_the_phrase(s_shell: AppContext) -> None:
+    page = settings_page(s_shell)
+    win = win_of(s_shell)
+    s_shell.settings.update(nudge_mode="strict")  # the fake clock is a Wednesday, 10:00
+    page.request_nudge_mode("gentle")
+    pump()
+    sheet = win.sheet_host.current()
+    assert isinstance(sheet, ConfirmSheet)
+    assert sheet.confirm_field is not None and not sheet.ok_button.isEnabled()
+    sheet.reject()
+    pump(10)
+    assert _get(s_shell, "nudge_mode") == "strict"
+    assert page.controls["nudge_mode"].value() == "strict"
+
+    page.request_nudge_mode("firm")
+    pump()
+    sheet = win.sheet_host.current()
+    sheet.confirm_field.set_text(sp.LEAVE_STRICT_PHRASE)
+    assert sheet.ok_button.isEnabled()
+    sheet.ok_button.click()
+    pump(10)
+    assert _get(s_shell, "nudge_mode") == "firm"
+
+
+def test_leaving_strict_outside_work_hours_is_immediate(s_shell: AppContext) -> None:
+    page = settings_page(s_shell)
+    s_shell.settings.update(nudge_mode="strict", work_start="12:00", work_end="13:00")
+    page.request_nudge_mode("gentle")
+    pump()
+    assert _get(s_shell, "nudge_mode") == "gentle"
+
+
+def test_rest_steppers_write_multiples_of_five(s_shell: AppContext) -> None:
+    page = settings_page(s_shell)
+    stepper = page.controls["rest_budget_minutes"]
+    stepper.set_value(60)
+    stepper.valueChanged.emit(60.0)
+    assert _get(s_shell, "rest_budget_minutes") == 60
+    page.controls["rest_max_minutes"].valueChanged.emit(20.0)
+    assert _get(s_shell, "rest_max_minutes") == 20
 
 
 def test_copy_is_consistent_with_onboarding(s_shell: AppContext) -> None:

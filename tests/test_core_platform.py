@@ -22,7 +22,30 @@ def test_idle_wrap_math() -> None:
 
 
 @pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="non-Windows/macOS fallback")
-def test_idle_unsupported_returns_none() -> None:
+def test_idle_unsupported_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setattr(idle._Cache, "resolved", False)
+    monkeypatch.setattr(idle._Cache, "fn", None)
+    assert idle.get_idle_seconds() is None
+
+
+def test_x11_idle_only_on_real_x11_sessions() -> None:
+    assert idle.x11_usable({"DISPLAY": ":0"})
+    assert idle.x11_usable({"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"})
+    assert not idle.x11_usable({"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
+    assert not idle.x11_usable({"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"})
+    assert not idle.x11_usable({})
+
+
+def test_linux_idle_resolution_falls_back_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(idle._Cache, "resolved", False)
+    monkeypatch.setattr(idle._Cache, "fn", None)
+    monkeypatch.setattr(idle.sys, "platform", "linux")
+    monkeypatch.setattr(idle, "_linux_fn", lambda: (lambda: 42.5))
+    assert idle.get_idle_seconds() == 42.5
+    monkeypatch.setattr(idle._Cache, "resolved", False)
+    monkeypatch.setattr(idle._Cache, "fn", None)
+    monkeypatch.setattr(idle, "_linux_fn", lambda: None)
     assert idle.get_idle_seconds() is None
 
 

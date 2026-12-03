@@ -4,6 +4,29 @@ All notable changes to Madhura are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] — 2026-12-03
+
+Strict mode, and Madhura on macOS and Linux as packaged apps.
+
+### Added
+
+- **Strict mode**, a fourth accountability mode next to *Off*, *Gentle* and *Firm* (Settings → Accountability, or the first-run setup).
+  - **Between blocks, Madhura covers your screen** with a dimmed backdrop and a card that stays above every window until you choose: plan a block right there (task, length, *Lock in*), start your first Up next task, log a rest, log a meeting, or end the day. It comes up after at most 1 minute between blocks, and for a session paused 5 minutes. It waits for a pause in your typing, and gives you a minute while you're working in Madhura itself.
+  - **No snoozing.** The overlay has no snooze, no close button and ignores <kbd>Esc</kbd>. *Snooze nudges* is off in the tray, and *End my day* unlocks only once today's focus goal is met.
+  - **Resting is logged, and limited.** *Log rest* starts a Rest block. Rest (including the post-session *Break*) is capped by a daily **rest budget** (45 min by default) and a **longest rest** (15 min), and you can't rest more than twice in a row without a focus block.
+  - **Strict check-ins** are spot checks: at most 5 minutes apart, at unpredictable moments (±40%), with no adaptive spacing, and a single missed check-in pauses the session from the moment it was asked.
+  - **Strict habit reminders** can't be snoozed or closed, still remind you about habits that are already overdue, and chime again every 5 minutes until you mark them done or skip them.
+  - Leaving strict mode during work hours asks you to type *leave strict*.
+- **macOS app:** CI builds `Madhura-<version>-macos-arm64.zip` with `Madhura.app`. **Launch at login** now works on macOS too (a LaunchAgent).
+- **Linux app:** CI builds `Madhura-<version>-linux-x64.tar.gz` with an `install.sh` that adds Madhura to your app menu and a `madhura` command.
+- **Away detection on Linux** (X11 sessions, through the XScreenSaver extension).
+- A rest log (kv `rest_log`) of every rest and break, with the time actually taken.
+
+### Changed
+
+- Releases now include Windows, macOS and Linux builds.
+- The check-in planner supports a random spread per interval (used by strict mode).
+
 ## [2.0.0] — 2026-10-11
 
 Madhura 2.0 is a complete rebuild. It keeps the original idea (plan the hour, stay with it,
@@ -113,5 +136,6 @@ The original Tkinter app for Windows, released in three builds:
 
 Data lived in TinyDB JSON files (`madhura_sessions.json`, `habits.json`) next to the app.
 
+[2.1.0]: https://github.com/snehccurry/Madhura/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/snehccurry/Madhura/compare/Madhura-3.29.2026...v2.0.0
 [1.x]: https://github.com/snehccurry/Madhura/releases/tag/Madhura-3.29.2026

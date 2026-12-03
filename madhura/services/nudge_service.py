@@ -14,6 +14,13 @@ start, or input resuming after away). Repeats every ``nudge_idle_minutes`` while
   already in Madhura (active window) only the banner is set — the page they are on is never
   switched — and an open sheet in an inactive window postpones the raise to the next round.
 
+* strict → :class:`StrictNudgeOverlay`: covers the screen above every window until the user plans
+  a block, logs a rest (within strict mode's rest budget) or a meeting, or ends the day (only
+  once the daily goal is met). There is no snooze: :meth:`snooze` is refused, and so is
+  :meth:`done_for_today` during work hours before the goal is met. The idle grace is at most
+  1 min, a paused session is nudged after 5 min, and while the user is working in Madhura's own
+  window the overlay waits until they stop for a minute.
+
 Once per logical day, at the first eligible-idle moment after ``work_end``, a gentle "Wrap up your
 day?" panel opens the WrapUpSheet. Evaluation runs on a single-shot timer (≤ 30 s) and on every
 relevant signal; tests call :meth:`check` after moving the FakeClock.
@@ -37,6 +44,7 @@ from madhura.core.timefmt import fmt_preset
 if TYPE_CHECKING:
     from madhura.context import AppContext
     from madhura.ui.overlays.nudge_popup import NudgePopup
+    from madhura.ui.overlays.strict_nudge import StrictNudgeOverlay
 
 __all__ = [
     "NudgeService",
@@ -47,6 +55,9 @@ __all__ = [
     "PAUSED_NUDGE_SECONDS",
     "CONTINUE_WINDOW_SECONDS",
     "FIRM_INPUT_IDLE_SECONDS",
+    "STRICT_GRACE_SECONDS",
+    "STRICT_PAUSED_SECONDS",
+    "STRICT_IN_APP_IDLE_SECONDS",
 ]
 
 log = logging.getLogger(__name__)
@@ -61,6 +72,12 @@ FIRM_INPUT_IDLE_SECONDS = 2.0
 FIRM_RETRY_MS = 1000
 MAX_CHECK_MS = 30_000
 BUSY_STACK_RETRY_MS = 15_000
+#: Strict mode: the longest idle grace before the overlay comes up.
+STRICT_GRACE_SECONDS = 60.0
+#: Strict mode: a paused session is nudged after this long.
+STRICT_PAUSED_SECONDS = 5 * 60
+#: Strict mode: while the user works in Madhura's own window, wait for this much input idle.
+STRICT_IN_APP_IDLE_SECONDS = 60.0
 
 
 def _quote(text: str, limit: int = 32) -> str:
@@ -87,6 +104,7 @@ class NudgeService(QObject):
         self._last_nudge: float | None = None
         self._banner = False
         self._panel: NudgePopup | None = None
+        self._overlay: StrictNudgeOverlay | None = None
         self._attention = ctx.attention.state()
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -148,25 +166,86 @@ class NudgeService(QObject):
         return panel
 
     @property
+    def overlay(self) -> StrictNudgeOverlay | None:
+        """The strict overlay while it is up (None otherwise)."""
+        return self._live_overlay()
+
+    def _live_overlay(self) -> StrictNudgeOverlay | None:
+        overlay = self._overlay
+        if overlay is None:
+            return None
+        try:
+            alive = overlay.is_open()
+        except RuntimeError:
+            alive = False
+        if not alive:
+            self._overlay = None
+            return None
+        return overlay
+
+    @property
+    def strict(self) -> bool:
+        """True in strict mode."""
+        return self._ctx.settings.get("nudge_mode") == "strict"
+
+    def focused_today_seconds(self) -> int:
+        """Counted focus seconds of the logical today."""
+        ctx = self._ctx
+        start, end = ctx.day_bounds(ctx.today())
+        try:
+            return sum(int(s.focused_seconds) for s in ctx.repo.sessions_between(start, end))
+        except sqlite3.Error:
+            log.exception("Could not read today's sessions")
+            return 0
+
+    def goal_progress(self) -> tuple[bool, float]:
+        """(today's goal met, seconds still to go)."""
+        goal = int(self._ctx.settings.get("daily_goal_minutes")) * 60
+        to_go = max(0.0, float(goal - self.focused_today_seconds()))
+        return to_go <= 0, to_go
+
+    def in_work_hours_now(self) -> bool:
+        """True inside the configured work hours."""
+        return self._in_work_hours(self._ctx.clock.now())
+
+    def can_end_day(self) -> bool:
+        """Whether *Done for today* is allowed now: always, except in strict mode during work
+        hours before the daily goal is met."""
+        if not self.strict:
+            return True
+        if not self._in_work_hours(self._ctx.clock.now()):
+            return True
+        return self.goal_progress()[0]
+
+    @property
     def idle_since(self) -> float:
         """Epoch the current idle grace counts from."""
         return self._idle_since
 
     # ================================================================== commands
-    def snooze(self, minutes: int) -> None:
-        """Snooze nudges for *minutes*."""
+    def snooze(self, minutes: int) -> bool:
+        """Snooze nudges for *minutes* (refused in strict mode). Returns True when snoozed."""
+        if self.strict:
+            log.info("Strict mode: snooze refused")
+            return False
         until = (self._ctx.clock.now() + timedelta(minutes=int(minutes))).replace(microsecond=0)
         self._ctx.repo.kv_set(SNOOZE_KEY, to_iso(until))
         self._clear_ui()
         self.state_changed.emit()
         self._arm()
+        return True
 
-    def done_for_today(self) -> None:
-        """Stop nudging until the next logical day."""
+    def done_for_today(self) -> bool:
+        """Stop nudging until the next logical day. Strict mode refuses it during work hours until
+        the daily goal is met. Returns True when nudges stopped."""
+        if not self.can_end_day():
+            log.info("Strict mode: done for today refused before the daily goal")
+            return False
         self._ctx.repo.kv_set(DONE_KEY, to_date_str(self._ctx.today()))
         self._clear_ui(include_wrap_up=False)
         self.state_changed.emit()
         self._arm()
+        return True
 
     def resume(self) -> None:
         """Clear snooze and done-for-today (the next nudge waits one idle grace period)."""
@@ -180,6 +259,33 @@ class NudgeService(QObject):
         """"In a meeting…": run a 'Meeting' block of *minutes* (30 / 60)."""
         self._clear_ui()
         self._ctx.engine.start_break(int(minutes), "Meeting")
+
+    def strict_lock_in(self, task: str, minutes: int) -> bool:
+        """Strict overlay: start a block of *task* for *minutes*. True when it started."""
+        task = (task or "").strip()
+        if not task:
+            return False
+        engine = self._ctx.engine
+        try:
+            started = engine.start(task, int(minutes), None)
+        except Exception:  # noqa: BLE001 - a failed start must leave the overlay usable
+            log.exception("Could not start a block from the strict nudge")
+            return False
+        if started is None:
+            return False
+        self._clear_ui()
+        return True
+
+    def strict_rest(self, minutes: int) -> bool:
+        """Strict overlay: log a rest of *minutes* (within the rest budget). True when it started."""
+        rest = self._ctx.rest
+        if rest is not None:
+            ok = rest.start_rest(int(minutes))
+        else:
+            ok = bool(self._ctx.engine.start_break(int(minutes), "Rest"))
+        if ok:
+            self._clear_ui()
+        return ok
 
     def resume_session(self) -> None:
         """Paused-nudge primary: resume the paused session."""
@@ -292,7 +398,13 @@ class NudgeService(QObject):
 
     # ================================================================== eligibility
     def _grace_seconds(self) -> float:
-        return float(self._ctx.settings.get("nudge_idle_minutes")) * 60.0
+        grace = float(self._ctx.settings.get("nudge_idle_minutes")) * 60.0
+        if self.strict:
+            return min(grace, STRICT_GRACE_SECONDS)
+        return grace
+
+    def _paused_seconds(self) -> float:
+        return float(STRICT_PAUSED_SECONDS if self.strict else PAUSED_NUDGE_SECONDS)
 
     def _in_work_hours(self, now: datetime) -> bool:
         s = self._ctx.settings
@@ -313,7 +425,9 @@ class NudgeService(QObject):
         ctx = self._ctx
         if ctx.settings.get("nudge_mode") == "off":
             return None
-        if self.is_done_for_today or self.snoozed_until is not None:
+        if self.is_done_for_today:
+            return None
+        if self.snoozed_until is not None and not self.strict:
             return None
         if not self._in_work_hours(ctx.clock.now()):
             return None
@@ -324,7 +438,7 @@ class NudgeService(QObject):
             return "morning" if self._is_first_of_day() else "next"
         if state == "paused":
             since = self._pause_epoch()
-            if since is not None and ctx.clock.time() - since >= PAUSED_NUDGE_SECONDS:
+            if since is not None and ctx.clock.time() - since >= self._paused_seconds():
                 return "paused"
         return None
 
@@ -346,7 +460,7 @@ class NudgeService(QObject):
         grace = self._grace_seconds()
         if variant == "paused":
             since = self._pause_epoch()
-            base = (since if since is not None else self._ctx.clock.time()) + PAUSED_NUDGE_SECONDS
+            base = (since if since is not None else self._ctx.clock.time()) + self._paused_seconds()
         else:
             base = self._idle_since + grace
         if self._last_nudge is not None:
@@ -386,7 +500,7 @@ class NudgeService(QObject):
                 return False
         except sqlite3.Error:
             return False
-        if self.is_done_for_today or self.snoozed_until is not None:
+        if self.is_done_for_today or (self.snoozed_until is not None and not self.strict):
             return False
         if str(ctx.engine.state) != "idle" or ctx.attention.state() != "available":
             return False
@@ -407,6 +521,8 @@ class NudgeService(QObject):
         if ctx.settings.get("nudge_mode") == "off":
             self._clear_ui()
             return
+        if not self.strict and self._live_overlay() is not None:
+            self._dismiss_overlay()
         variant = self.eligible_variant()
         self._reconcile_ui(variant)
         if variant is None:
@@ -419,11 +535,28 @@ class NudgeService(QObject):
         if now < due:
             self._arm((due - now) * 1000)
             return
-        if self._live_panel() is not None:
+        overlay = self._live_overlay()
+        if overlay is not None:
+            overlay.refresh()
             self._arm()
             return
+        if self._live_panel() is not None:
+            if not self.strict:
+                self._arm()
+                return
+            self._dismiss_panel()
         mode = ctx.settings.get("nudge_mode")
-        if mode == "firm" and ctx.window is not None:
+        if mode == "strict":
+            idle = ctx.attention.input_idle_seconds()
+            if self._window_active() and idle is not None and idle < STRICT_IN_APP_IDLE_SECONDS:
+                # Working in Madhura itself (most likely planning): give them a minute.
+                self._arm((STRICT_IN_APP_IDLE_SECONDS - idle) * 1000)
+                return
+            if idle is not None and idle < FIRM_INPUT_IDLE_SECONDS:
+                self._firm_retry.start()
+                return
+            self._deliver_strict(variant)
+        elif mode == "firm" and ctx.window is not None:
             in_window = self._window_active()
             if (in_window and self._banner) or (not in_window and self._window_has_sheet()):
                 # Already waiting on Focus for a user who is in Madhura; or a sheet is open:
@@ -455,6 +588,30 @@ class NudgeService(QObject):
             log.debug("nudge sound failed", exc_info=True)
         self.nudged.emit(variant)
         self._arm()
+
+    def _deliver_strict(self, variant: str) -> None:
+        from madhura.ui.overlays.strict_nudge import StrictNudgeOverlay
+
+        self._hide_banner()
+        overlay = StrictNudgeOverlay(self._ctx, self, variant if variant in ("next", "morning", "paused") else "next")
+        overlay.closed.connect(lambda o=overlay: self._on_overlay_closed(o))
+        self._overlay = overlay
+        overlay.present(activate=True)
+
+    def _on_overlay_closed(self, overlay: StrictNudgeOverlay) -> None:
+        if self._overlay is overlay:
+            self._overlay = None
+            self._last_nudge = self._ctx.clock.time()
+        overlay.deleteLater()
+
+    def _dismiss_overlay(self) -> None:
+        overlay = self._overlay
+        self._overlay = None
+        if overlay is not None:
+            try:
+                overlay.dismiss()
+            except RuntimeError:
+                pass
 
     def _deliver_gentle(self, variant: str) -> None:
         from madhura.ui.overlays.nudge_popup import NudgePopup
@@ -528,6 +685,10 @@ class NudgeService(QObject):
                 stale = (pv == "paused") != (variant == "paused")
             if stale:
                 self._dismiss_panel()
+        overlay = self._live_overlay()
+        if overlay is not None:
+            if variant is None or (overlay.variant == "paused") != (variant == "paused"):
+                self._dismiss_overlay()
         if self._banner and variant is None:
             self._hide_banner()
 
@@ -536,6 +697,7 @@ class NudgeService(QObject):
         if panel is not None and (include_wrap_up or panel.variant != "wrap_up"):
             self._dismiss_panel()
         self._firm_retry.stop()
+        self._dismiss_overlay()
         self._hide_banner()
 
     def _dismiss_panel(self) -> None:
@@ -586,6 +748,11 @@ class NudgeService(QObject):
         self.check()
 
     def _on_setting(self, key: str) -> None:
+        if key in ("rest_budget_minutes", "rest_max_minutes", "daily_goal_minutes"):
+            overlay = self._live_overlay()
+            if overlay is not None:
+                overlay.refresh()
+            return
         if key in ("nudge_mode", "nudge_idle_minutes", "work_days", "work_start", "work_end", "day_start_hour"):
             if key == "nudge_mode" and self._ctx.settings.get("nudge_mode") != "firm":
                 self._hide_banner()

@@ -17,7 +17,7 @@ Decide what the next block of time is for, then let Madhura quietly help you sta
 </p>
 
 <p>
-<a href="https://github.com/snehccurry/Madhura/releases/latest"><strong>Download for Windows</strong></a> ·
+<a href="https://github.com/snehccurry/Madhura/releases/latest"><strong>Download for Windows, macOS & Linux</strong></a> ·
 <a href="#features">Features</a> ·
 <a href="#download--install">Install</a> ·
 <a href="#keyboard-shortcuts">Shortcuts</a> ·
@@ -83,7 +83,7 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 - **"Focusing back"** optionally asks what pulled you away: Phone, Social media, Messages, Email, Browsing, Daydreaming or Other. Insights later shows your most common pulls.
 - **Adaptive spacing.** After 3 focused answers in a row the next check-in comes 1.5× later, after 6 in a row 2× later. A drift or a miss resets it.
 - **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. Two misses in a row pause the session from the first one (*"Paused · were you away?"*).
-- **Respectful timing.** No check-in in a session's last minute. Check-ins wait while you present or run a full-screen app (Windows) and during *Quiet for 1 hour* (tray menu), and at most one is shown when you're back. On Windows and macOS, after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
+- **Respectful timing.** No check-in in a session's last minute. Check-ins wait while you present or run a full-screen app (Windows) and during *Quiet for 1 hour* (tray menu), and at most one is shown when you're back. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
 - **The mini timer** floats above your windows and shows the minutes left. Hover to expand it (time, task, pause and open), drag it anywhere (it snaps to screen edges and remembers its spot per monitor), double-click to open Madhura, right-click for a menu. It appears when the main window is hidden; set it to *Always* or *Never* in Settings.
 
 <p align="center">
@@ -99,8 +99,34 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 - When you're between blocks during your work hours (Mon–Fri, 09:00–18:00 by default) and a few idle minutes have passed (5 by default), Madhura asks **"What's next?"**
 - **One click to start.** The nudge offers your first Up next task, continuing your last task (if it ended less than 2 hours ago), or *Plan now*.
 - **Snooze** for 15 min, 30 min or 1 hour, or choose *In a meeting…*, which starts a 30- or 60-minute Meeting block. *Done for today* stops nudges until tomorrow.
-- **Choose how firm.** *Gentle* (default) is a small panel that hides itself after 30 seconds. *Firm* brings the Madhura window forward with a banner (the original "plan before you continue" behavior), but never steals the keyboard. *Off* turns nudges off.
+- **Choose how firm.** *Gentle* (default) is a small panel that hides itself after 30 seconds. *Firm* brings the Madhura window forward with a banner (the original "plan before you continue" behavior), but never steals the keyboard. *Strict* covers your screen until you choose (see [Strict mode](#strict-mode)). *Off* turns nudges off.
 - A session paused for 20+ minutes gets a nudge too (*"Still paused on …"*). After work hours, Madhura offers once to **wrap up your day**.
+
+### Strict mode
+
+For days when gentle reminders aren't enough, choose **Strict** in Settings → Accountability (or
+during the first-run setup). During your work hours:
+
+- **Madhura covers your screen between blocks.** At most a minute after a block or a rest ends, a
+  dimmed backdrop and a card come up above every window and stay until you choose what's next:
+  plan a block right there (type the task, pick a length, *Lock in*), start your first Up next
+  task, **log a rest**, log a meeting, or end the day. It waits for a pause in your typing, so
+  keystrokes never land in it. A session left paused for 5 minutes gets the same treatment.
+- **No snoozing.** There's no snooze, no close button, and <kbd>Esc</kbd> does nothing. *End my
+  day* unlocks only once you've reached today's focus goal.
+- **Resting counts, and it's limited.** A rest is logged like any block. Strict mode gives you a
+  daily **rest budget** (45 min by default, breaks after a session included), a **longest rest**
+  (15 min) and no more than two rests in a row without a focus block. Both limits are in Settings.
+- **Spot check-ins.** Check-ins come at most 5 minutes apart, at unpredictable moments, and a
+  single missed one pauses the session from the moment it was asked, so time you weren't there
+  never counts.
+- **Habit reminders you can't put off.** No snooze and no close button: mark the habit done or
+  skip it on purpose. Unanswered reminders chime again every 5 minutes, and habits you're already
+  late for are still reminded.
+- **Leaving strict mode** during work hours asks you to type *leave strict*.
+
+Outside your work hours strict mode stays quiet, so set your work days and hours to the time you
+want to be held to (start = end means all day).
 
 ### Habits
 
@@ -153,7 +179,7 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 - **Keyboard first.** Every action has a shortcut (press <kbd>?</kbd>), focus rings show only for keyboard use, and icon buttons and charts have accessible names and descriptions.
 - **One soft chime** with volume and per-event switches (check-ins, session complete, break over, habit reminders, nudges). It stays silent while you present and in quiet mode.
 - **Your day can end late.** With *Day starts at* 04:00 (the default), a session at 01:30 still counts toward the previous day.
-- **System tray.** The icon shows the session's progress, and the menu has Start focus…, Pause, +5 min, Finish, show or hide the mini timer, *Quiet for 1 hour*, *Snooze nudges 30 min* and *Wrap up the day…*. Closing the window keeps Madhura running in the tray, and it can start at login (Windows and Linux).
+- **System tray.** The icon shows the session's progress, and the menu has Start focus…, Pause, +5 min, Finish, show or hide the mini timer, *Quiet for 1 hour*, *Snooze nudges 30 min* and *Wrap up the day…*. Closing the window keeps Madhura running in the tray, and it can start at login (Windows, macOS and Linux).
 
 <p align="center">
 <img src="docs/screenshots/focus-planning-light.png" width="49%" alt="The Focus page in the light theme">
@@ -182,6 +208,32 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 
 Windows 10 or 11, 64-bit. To uninstall, turn off *Launch at login*, quit Madhura from the tray and delete the folder. Your data is kept in `%LOCALAPPDATA%\Madhura` (see [Your data](#your-data)).
 
+### macOS
+
+1. Download **`Madhura-<version>-macos-arm64.zip`** from the [latest release](https://github.com/snehccurry/Madhura/releases/latest) and unzip it.
+2. Move **`Madhura.app`** to your Applications folder.
+3. The app isn't signed, so the first time, right-click it and choose **Open**, then **Open** again. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Madhura.app` in Terminal.
+4. Optional: **Settings → System → Launch at login**.
+
+Apple silicon Macs, macOS 11 or newer. Intel Macs can [run from source](#from-source-windows-linux-macos). Your data is kept in `~/Library/Application Support/Madhura`.
+
+### Linux
+
+1. Download **`Madhura-<version>-linux-x64.tar.gz`** from the [latest release](https://github.com/snehccurry/Madhura/releases/latest).
+2. Unpack it and run the installer, which needs no root:
+
+   ```bash
+   tar -xzf Madhura-*-linux-x64.tar.gz
+   ./Madhura/install.sh
+   ```
+
+   It installs to `~/.local/opt/Madhura`, adds Madhura to your app menu and a `madhura` command
+   to `~/.local/bin`. `./Madhura/install.sh --uninstall` removes it (your data stays). You can
+   also just run `./Madhura/Madhura` from the unpacked folder.
+
+64-bit x86 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). Qt's `xcb`
+plugin needs `libxcb-cursor0` (`sudo apt install libxcb-cursor0` on Debian and Ubuntu).
+
 ### From source (Windows, Linux, macOS)
 
 Requires Python 3.10 or newer.
@@ -204,11 +256,12 @@ Command-line options: `--minimized` starts in the tray, `--version` prints the v
 `--autostart` is what *Launch at login* uses.
 
 - **Linux:** the tray and *Launch at login* (an XDG autostart entry) need a desktop with a system tray. On GNOME that means the AppIndicator extension. Under Wayland, Madhura prefers XWayland (`xcb`) when it's available, because the tray, window raising and positioning work better there, and falls back to native Wayland. Qt's `xcb` plugin needs `libxcb-cursor0`.
-- **macOS:** runs from source. *Launch at login* and a packaged app aren't available yet, and presentation detection is Windows-only.
+- **Away detection:** Windows and macOS read the system's input idle time. Linux does too on X11 (through `libXss`, present on most desktops); native Wayland has no portable way to tell, so there away detection is off.
+- **macOS:** presentation and full-screen detection is Windows-only.
 
-## Build the Windows app yourself
+## Build the app yourself
 
-In PowerShell, from the repository folder:
+On Windows, in PowerShell, from the repository folder:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -221,6 +274,11 @@ Get-Content report.txt
 `_internal\`) with the app icon and a version resource taken from `madhura/__init__.py` and
 `LICENSE`. Zip the `dist\Madhura` folder to share it.
 
+On macOS and Linux the same spec works: `pyinstaller --noconfirm madhura.spec` builds
+`dist/Madhura/` (plus `dist/Madhura.app` on macOS). Check it with
+`dist/Madhura/Madhura --self-test` (Linux) or `dist/Madhura.app/Contents/MacOS/Madhura --self-test`
+(macOS).
+
 `--self-test [REPORT]` is a headless check that an install or build is complete. It imports
 every module, checks the bundled assets (icon sizes, the chime), then builds the whole app on a
 throwaway data folder: every page, the onboarding, shortcut and wrap-up sheets, and a focus
@@ -229,9 +287,9 @@ otherwise (add `-PassThru` to `Start-Process` to read `.ExitCode`), and never to
 or a running Madhura. `Madhura.exe` is a windowed program with no console, so the report goes to
 the file you name. `python -m madhura --self-test` works for source installs too.
 
-[CI](.github/workflows/ci.yml) builds and self-tests the app on every push to `main`. A tag
-`vX.Y.Z`, which must match `__version__` in `madhura/__init__.py`, publishes the zip as a
-GitHub release.
+[CI](.github/workflows/ci.yml) builds and self-tests the Windows, macOS and Linux apps on every
+push to `main`. A tag `vX.Y.Z`, which must match `__version__` in `madhura/__init__.py`,
+publishes all three as a GitHub release.
 
 ## Keyboard shortcuts
 
@@ -358,9 +416,9 @@ Madhura/
 ├── tests/                   pytest + pytest-qt suite, end-to-end flows
 ├── tools/                   screenshots, demo data, gallery, icon, docs check
 ├── docs/                    ARCHITECTURE.md and the README screenshots
-├── packaging/entry.py       PyInstaller entry script
-├── madhura.spec             PyInstaller build (one folder, windowed)
-├── .github/workflows/       CI: tests, Windows build, releases
+├── packaging/               PyInstaller entry script, Linux install.sh
+├── madhura.spec             PyInstaller build (Windows, macOS .app, Linux)
+├── .github/workflows/       CI: tests, Windows/macOS/Linux builds, releases
 └── pyproject.toml           package metadata (pip install .)
 ```
 
@@ -373,12 +431,12 @@ visible changes, regenerate the README images with `python tools/screenshots.py 
 
 ## Roadmap
 
-These are **ideas, not promises**. None of them exist in 2.0:
+These are **ideas, not promises**. None of them exist yet:
 
 - **Optional sync** between your computers. Opt-in, keeping the local-first design.
 - **Calendar integration**, so nudges and check-ins step aside during meetings and the day plan knows your free blocks.
 - **A mobile companion** for checking off habits and seeing today's plan away from the desk.
-- **A packaged macOS app** with launch at login (the `.icns` icon already exists).
+- **A signed and notarized macOS app**, and an Intel build.
 - **A signed Windows installer** with an opt-in update notice.
 - **Translations** of the interface.
 

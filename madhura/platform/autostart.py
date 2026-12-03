@@ -9,7 +9,9 @@
   :func:`status` reports as ``"disabled_by_os"``.
 * **Linux** — an XDG autostart entry ``$XDG_CONFIG_HOME/autostart/madhura.desktop`` (default
   ``~/.config``) with ``X-GNOME-Autostart-enabled=true``.
-* **macOS** — not supported yet (:func:`is_supported` is False).
+* **macOS** — a per-user LaunchAgent ``~/Library/LaunchAgents/<LAUNCH_AGENT_LABEL>.plist`` with
+  ``RunAtLoad`` and the launch command as ``ProgramArguments``. ``Disabled = true`` in it reads
+  as ``"disabled_by_os"``.
 
 Every public function is safe on any OS and never raises; failures are logged. The pure helpers
 (:func:`windows_command`, :func:`windows_status`, :func:`desktop_exec`, :func:`desktop_entry`,
@@ -51,6 +53,10 @@ __all__ = [
     "desktop_exec",
     "desktop_entry",
     "desktop_status",
+    "LAUNCH_AGENT_LABEL",
+    "launch_agent_path",
+    "launch_agent_plist",
+    "launch_agent_status",
 ]
 
 log = logging.getLogger(__name__)
@@ -66,6 +72,8 @@ AUTOSTART_FLAG = "--autostart"
 
 _IS_WINDOWS = sys.platform == "win32"
 _IS_LINUX = sys.platform.startswith("linux")
+_IS_MAC = sys.platform == "darwin"
+LAUNCH_AGENT_LABEL = "io.github.snehccurry.madhura"
 
 #: ``python -c`` program that runs Madhura from a source checkout whatever the current folder is: the
 #: checkout comes in as the first argument (never pasted into the source, so no path can break the
@@ -408,12 +416,83 @@ def _linux_set(enabled: bool) -> bool:
         return False
 
 
+# =========================================================================== macOS (LaunchAgent)
+
+
+def launch_agent_path() -> Path:
+    """``~/Library/LaunchAgents/<label>.plist``."""
+    return Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
+
+
+def launch_agent_plist(argv: Sequence[str], *, workdir: str | None = None) -> bytes:
+    """The LaunchAgent property list (XML) that runs *argv* at login."""
+    import plistlib
+
+    data: dict[str, Any] = {
+        "Label": LAUNCH_AGENT_LABEL,
+        "ProgramArguments": [str(a) for a in argv],
+        "RunAtLoad": True,
+        "ProcessType": "Interactive",
+        "LimitLoadToSessionType": "Aqua",
+    }
+    if workdir:
+        data["WorkingDirectory"] = workdir
+    return plistlib.dumps(data, fmt=plistlib.FMT_XML, sort_keys=True)
+
+
+def launch_agent_status(data: bytes | None, expected_argv: Sequence[str]) -> str:
+    """Status of a LaunchAgent's bytes (None = no file) against the command we would write."""
+    import plistlib
+
+    if data is None:
+        return "off"
+    try:
+        plist = plistlib.loads(data)
+    except Exception:  # noqa: BLE001 - any parse error means the entry needs rewriting
+        return "needs_repair"
+    if not isinstance(plist, dict):
+        return "needs_repair"
+    if plist.get("Disabled") is True:
+        return "disabled_by_os"
+    if list(plist.get("ProgramArguments") or []) != [str(a) for a in expected_argv]:
+        return "needs_repair"
+    return "on"
+
+
+def _mac_status() -> str:
+    path = launch_agent_path()
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return "off"
+    except OSError:
+        log.warning("Could not read %s", path, exc_info=True)
+        return "needs_repair"
+    return launch_agent_status(data, launch_command())
+
+
+def _mac_set(enabled: bool) -> bool:
+    path = launch_agent_path()
+    try:
+        if not enabled:
+            path.unlink(missing_ok=True)
+            return True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(launch_agent_plist(launch_command(), workdir=_desktop_workdir()))
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        log.exception("Could not update %s", path)
+        return False
+
+
 # =========================================================================== public API
 
 
 def is_supported() -> bool:
-    """True when launch at login can be configured here (Windows and Linux; not macOS yet)."""
-    return _IS_WINDOWS or _IS_LINUX
+    """True when launch at login can be configured here (Windows, Linux and macOS)."""
+    return _IS_WINDOWS or _IS_LINUX or _IS_MAC
 
 
 def status() -> str:
@@ -424,6 +503,8 @@ def status() -> str:
             return _windows_status()
         if _IS_LINUX:
             return _linux_status()
+        if _IS_MAC:
+            return _mac_status()
     except Exception:  # noqa: BLE001 - OS integration must never break the app
         log.exception("Could not read the launch-at-login status")
     return "off"
@@ -443,6 +524,8 @@ def set_enabled(enabled: bool) -> bool:
             return _windows_set(bool(enabled))
         if _IS_LINUX:
             return _linux_set(bool(enabled))
+        if _IS_MAC:
+            return _mac_set(bool(enabled))
     except Exception:  # noqa: BLE001 - OS integration must never break the app
         log.exception("Could not change launch at login")
     return False

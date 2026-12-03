@@ -363,6 +363,7 @@ def test_linux_write_failure_returns_false(linux: Path) -> None:
 def test_unsupported_platform_is_inert(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(autostart, "_IS_LINUX", False)
     monkeypatch.setattr(autostart, "_IS_WINDOWS", False)
+    monkeypatch.setattr(autostart, "_IS_MAC", False)
     assert autostart.is_supported() is False
     assert autostart.status() == "off"
     assert autostart.is_enabled() is False
@@ -385,3 +386,45 @@ def test_windows_registry_helpers_are_inert_off_windows() -> None:
     assert autostart._winreg() is None  # noqa: SLF001
     assert autostart._read_value(autostart.RUN_KEY) is None  # noqa: SLF001
     assert autostart._windows_set(True) is False  # noqa: SLF001
+
+
+# --------------------------------------------------------------------------- macOS (LaunchAgent)
+
+
+@pytest.fixture
+def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Pretend to be macOS with a temporary home folder; returns the LaunchAgent path."""
+    monkeypatch.setattr(autostart, "_IS_WINDOWS", False)
+    monkeypatch.setattr(autostart, "_IS_LINUX", False)
+    monkeypatch.setattr(autostart, "_IS_MAC", True)
+    monkeypatch.setattr(autostart.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(autostart, "launch_command", lambda: ["/Applications/Madhura.app/Contents/MacOS/Madhura", "--autostart"])
+    return tmp_path / "Library" / "LaunchAgents" / f"{autostart.LAUNCH_AGENT_LABEL}.plist"
+
+
+def test_launch_agent_plist_round_trip() -> None:
+    import plistlib
+
+    argv = ["/usr/bin/python3", "-m", "madhura", "--autostart"]
+    data = autostart.launch_agent_plist(argv, workdir="/src/Madhura")
+    plist = plistlib.loads(data)
+    assert plist["Label"] == autostart.LAUNCH_AGENT_LABEL
+    assert plist["ProgramArguments"] == argv
+    assert plist["RunAtLoad"] is True
+    assert plist["WorkingDirectory"] == "/src/Madhura"
+    assert autostart.launch_agent_status(data, argv) == "on"
+    assert autostart.launch_agent_status(data, ["/elsewhere", "--autostart"]) == "needs_repair"
+    assert autostart.launch_agent_status(None, argv) == "off"
+    assert autostart.launch_agent_status(b"not a plist", argv) == "needs_repair"
+    plist["Disabled"] = True
+    assert autostart.launch_agent_status(plistlib.dumps(plist), argv) == "disabled_by_os"
+
+
+def test_mac_enable_and_disable(mac: Path) -> None:
+    assert autostart.is_supported()
+    assert autostart.status() == "off"
+    assert autostart.set_enabled(True) is True
+    assert mac.is_file()
+    assert autostart.status() == "on" and autostart.is_enabled()
+    assert autostart.set_enabled(False) is True
+    assert not mac.exists() and autostart.status() == "off"

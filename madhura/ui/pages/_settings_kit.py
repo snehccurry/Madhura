@@ -54,12 +54,17 @@ NUDGE_EXPLANATIONS: dict[str, str] = {
     "off": "No nudges. Madhura stays quiet between blocks.",
     "gentle": _GENTLE_NUDGE,
     "firm": "Brings Madhura forward between blocks — without stealing focus — until you plan or snooze.",
+    "strict": (
+        "Covers your screen between blocks until you plan one or log a rest. No snoozing, limited rest, "
+        "spot check-ins every few minutes, and habit reminders you can't put off."
+    ),
 }
 
 #: (mode, title, body, icon) for the onboarding accountability cards.
 NUDGE_CHOICES: tuple[tuple[str, str, str, str], ...] = (
     ("gentle", "Gentle", _GENTLE_NUDGE, "bell"),
     ("firm", "Firm", "Madhura comes forward until you plan the next block or snooze.", "flag"),
+    ("strict", "Strict", "No snoozing. Madhura covers your screen until you plan a block or log a rest.", "flame"),
     ("off", "Off", "No nudges. You plan when you're ready.", "bell_off"),
 )
 

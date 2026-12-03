@@ -101,8 +101,9 @@ class SoundPlayer:
             return False
         if event == "test":
             return True
-        if not bool(getattr(cfg, _SETTING_FOR[event], False)):
-            return False
+        strict_nudge = event == "nudge" and getattr(cfg, "nudge_mode", "") == "strict"
+        if not strict_nudge and not bool(getattr(cfg, _SETTING_FOR[event], False)):
+            return False  # strict mode's nudge always sounds (volume 0 still mutes it)
         if self._attention_getter is not None:
             try:
                 if self._attention_getter() in ("quiet", "busy"):

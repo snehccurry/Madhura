@@ -56,6 +56,7 @@ MODULES: tuple[str, ...] = (
     "madhura.core.habits",
     "madhura.core.models",
     "madhura.core.nudges",
+    "madhura.core.rest",
     "madhura.core.streaks",
     "madhura.core.timefmt",
     "madhura.data",
@@ -81,6 +82,7 @@ MODULES: tuple[str, ...] = (
     "madhura.services.habit_reminders",
     "madhura.services.notifier",
     "madhura.services.nudge_service",
+    "madhura.services.rest_service",
     "madhura.services.single_instance",
     "madhura.services.sound",
     "madhura.ui",
@@ -98,6 +100,7 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.overlays.onboarding",
     "madhura.ui.overlays.pill",
     "madhura.ui.overlays.session_complete",
+    "madhura.ui.overlays.strict_nudge",
     "madhura.ui.overlays.wrap_up",
     "madhura.ui.pages",
     "madhura.ui.pages._habit_kit",
@@ -146,7 +149,7 @@ MODULES: tuple[str, ...] = (
 ASSETS: tuple[str, ...] = ("icon.png", "icon.ico", "sounds/chime.wav")
 
 #: The feature services ``app.start_services`` puts on the context.
-_SERVICES = ("pill", "checkins", "nudges", "away", "habit_reminders")
+_SERVICES = ("pill", "checkins", "rest", "nudges", "away", "habit_reminders")
 
 
 class _Report:
