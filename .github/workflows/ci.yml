@@ -156,6 +156,13 @@ jobs:
       - name: Self-test
         run: python -m madhura --self-test
 
+      # Catches .app bundle / spec regressions on pull requests too (the macOS build below only
+      # runs for main, tags and manual runs).
+      - name: Frozen app smoke test
+        run: |
+          pyinstaller --noconfirm --log-level WARN madhura.spec
+          dist/Madhura.app/Contents/MacOS/Madhura --self-test
+
   build-windows:
     name: Windows build
     needs: [test, test-windows, test-macos]
