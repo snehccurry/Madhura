@@ -297,7 +297,7 @@ class Tray(QObject):
         else:
             a["quiet"].setText("Quiet for 1 hour")
         nudges = ctx.nudges
-        a["snooze"].setEnabled(nudges is not None and ctx.settings.get("nudge_mode") != "off")
+        a["snooze"].setEnabled(nudges is not None and ctx.settings.get("nudge_mode") not in ("off", "strict"))
         a["wrap"].setEnabled(ctx.window is not None)
         a["show"].setEnabled(ctx.window is not None)
 

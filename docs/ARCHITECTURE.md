@@ -65,8 +65,8 @@ Paths are relative to `madhura/`.
 | --- | --- | --- | --- |
 | Pure logic | `core/` | `Clock`/`FakeClock`, logical-day math, dataclass models, `CheckInPlanner`, work-hours check, goal and habit streaks, habit scheduling, analytics aggregations, formatting | the standard library only (no Qt) |
 | Data | `data/` | `Repository` (all SQL), `db.py` (connect, migrate, recover), `SettingsStore` (settings.json), backups, CSV/JSON export, 1.x habit import | `core`, `paths`; `QObject` for `SettingsStore` signals |
-| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, away detection, habit reminders, attention, sound, notifications, single instance) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
-| Platform | `platform/` | Windows/macOS/Linux integration: input idle time, presentation/full-screen state, launch at login, Win32 window helpers (topmost, flash, caption colors, AppUserModelID) | standard library (`ctypes`, `winreg`) |
+| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, rest log and budget, away detection, habit reminders, attention, sound, notifications, single instance) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
+| Platform | `platform/` | Windows/macOS/Linux integration: input idle time (Win32, CoreGraphics, X11 XScreenSaver), presentation/full-screen state, launch at login (Run key, LaunchAgent, XDG autostart), Win32 window helpers (topmost, flash, caption colors, AppUserModelID) | standard library (`ctypes`, `winreg`, `plistlib`) |
 | UI kit | `ui/theme.py`, `fonts.py`, `icons.py`, `animations.py`, `dialogs.py`, `ui/widgets/` | the design system and every reusable widget (buttons, chips, inputs, cards, list rows, banners, sheets, floating panels, popovers, toasts, charts) | PySide6 only (charts and the weekly recap card also use `core`) |
 | Shell | `ui/main_window.py`, `sidebar.py`, `tray.py`, `shortcuts_sheet.py` | the window controller, navigation, tray, global shortcuts | everything above |
 | Pages & overlays | `ui/pages/`, `ui/overlays/` | the four pages and every panel and sheet | `ctx`, the UI kit |
@@ -81,8 +81,8 @@ try/except, so one broken service only leaves its `ctx` attribute `None`.
 `AppContext` (in `context.py`) is a dataclass passed to every page, overlay and feature service.
 It holds `app`, `clock`, `repo`, `settings` (SettingsStore), `theme` (ThemeManager), `engine`,
 `sound`, `notifier`, `events`, `attention`, `data_dir` and `tray_available`. The shell and the
-services fill in `window`, `tray`, `checkins`, `nudges`, `habit_reminders`, `pill`, `away` and
-`day_watcher`. Helpers: `ctx.today()` (the logical date), `ctx.day_bounds(d)`, `ctx.use_24h()`.
+services fill in `window`, `tray`, `checkins`, `nudges`, `rest`, `habit_reminders`, `pill`, `away`
+and `day_watcher`. Helpers: `ctx.today()` (the logical date), `ctx.day_bounds(d)`, `ctx.use_24h()`.
 
 `AppEvents` carries the app-wide signals:
 
@@ -116,7 +116,7 @@ when visible (`on_shown()` refreshes a dirty page), so a hidden page costs nothi
    (migrate or recover), build the `ThemeManager`, engine, sound, notifier and attention monitor,
    and take the daily backup.
 6. `create_main_window()`, the tray (when available), then `start_services()`: pill, check-ins,
-   nudges, away, habit reminders, the `DayWatcher`, and finally **`engine.restore()`** once
+   rest, nudges, away, habit reminders, the `DayWatcher`, and finally **`engine.restore()`** once
    everything is connected.
 7. Show the window, or stay in the tray for `--autostart`/`--minimized`/*start minimized* (minimized
    instead when there is no tray). `after_show()` then shows recovery notices, the onboarding
@@ -174,7 +174,7 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   silently (`break_finished(False)` → IDLE).
 - **Clock set back:** a negative delta shifts the anchors by the same amount, so no negative or
   extra time is ever credited.
-- **Away probe:** where input idle time is known (Windows, macOS), `AwayService` installs a probe
+- **Away probe:** where input idle time is known (Windows, macOS, Linux on X11), `AwayService` installs a probe
   returning when the user went idle. A session that reaches its end while the user is away pauses
   where they left instead of completing, and a sleep gap closes the segment at the start of the
   idle stretch. After 5+ idle minutes the AwayPanel offers to remove that time
@@ -236,7 +236,8 @@ use `repo.transaction()` (`BEGIN IMMEDIATE`; nested calls become savepoints). **
 Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_logs(date)`,
 `tasks(plan_date)`. Datetimes are stored as naive local ISO strings, dates as `YYYY-MM-DD`.
 
-`kv` keys: `engine_snapshot`, `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
+`kv` keys: `rest_log` (rests and breaks per logical date, with the time taken), `rest_streak`,
+`engine_snapshot`, `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
 `insights_range`, `tray_hint_shown`, `recovered_from`.
@@ -265,7 +266,8 @@ dropped and invalid values fall back to defaults. A file that doesn't parse is r
 `settings.json.bad`. `SettingsStore.update(**changes)` is all-or-nothing, emits `changed(key)`
 per changed key and writes atomically after a 300 ms debounce (tmp + fsync + `os.replace`).
 *Launch at login* is not a setting: its truth is the OS (`platform/autostart.py`: the Run
-registry value plus the StartupApproved check on Windows, an XDG autostart file on Linux).
+registry value plus the StartupApproved check on Windows, a LaunchAgent plist on macOS, an XDG
+autostart file on Linux).
 
 **Export** (`data/export.py`): sessions CSV (UTF-8 with BOM, logical date column, check-in counts
 and score, guarded against CSV formula injection) and everything-JSON (`export_dict()` plus app,
@@ -285,7 +287,8 @@ prefix are `FocusEngine` signals:
 | `break_finished(True)` | `FocusPage` | sound `break_over`, a notification if hidden, the idle view with the next task filled in |
 | `tick` | `CheckInService`, `AwayService`, `ActiveView`, pill, sidebar, tray | evaluate check-ins, sample idle time, repaint (each only when its text changes) |
 | check-in fired / answered | `CheckInService` | inline prompt (`prompt_inline`) or `CheckInPopup`; records via `repo.add_checkin`, `data_changed("checkins")`, sound `checkin` |
-| nudge due | `NudgeService` | `NudgePopup` (gentle) or `show_main(activate=False)` + the Focus page banner (firm); sound only if `sound_nudge` |
+| nudge due | `NudgeService` | `NudgePopup` (gentle), `show_main(activate=False)` + the Focus page banner (firm), or `StrictNudgeOverlay` (strict); sound only if `sound_nudge` |
+| `break_started`, `break_finished` | `RestService` | log rests and breaks in kv `rest_log`; strict mode's rest budget reads it |
 | habit due | `HabitReminderService` | `HabitReminderPopup`; `data_changed("habits")`, sound `habit` |
 | tasks / captures written | whoever writes (Focus page, summary sheet, wrap-up) | `data_changed("tasks")` / `("captures")` |
 | import / reset | Settings page | backup first, then `data_changed("all")` |
@@ -297,6 +300,21 @@ prefix are `FocusEngine` signals:
 full-screen → `busy`, locked → `away`) and input idle into one state, with precedence
 `quiet > away > busy > available`. It polls every 15 s (every 2 s while busy). Check-ins, nudges,
 habit reminders, sound and the pill all consult it.
+
+## Strict mode
+
+`nudge_mode == "strict"` is one setting read by four services, each owning its own part:
+
+| Service | Strict behavior |
+| --- | --- |
+| `NudgeService` | delivers `StrictNudgeOverlay` (a `Tool` + `WindowStaysOnTopHint` window covering the target screen, re-raised every 3 s, ignoring <kbd>Esc</kbd> and close) instead of a panel; idle grace ≤ 60 s, paused nudge after 5 min; `snooze()` refused and old snoozes ignored; `done_for_today()` refused in work hours until the daily goal is met; waits for 2 s of input idle, and for 60 s while the main window is active |
+| `RestService` | `rest_budget_minutes` per logical day (breaks included), `rest_max_minutes` per rest, at most 2 rests without a focus block (`core/rest.py` holds the pure rules); `start_rest()` refuses what doesn't fit |
+| `CheckInService` | interval `min(setting, 5 min)`, adaptive spacing off, ±40 % jitter per interval (`CheckInPlanner.configure(jitter=…)`), one miss pauses retroactively |
+| `HabitReminderService` | no snooze (button hidden, `snooze()` refused, old snoozes ignored), no close button, no lateness cap, the chime repeats every 5 min while unanswered |
+
+The Settings page asks to type *leave strict* before switching away from strict mode inside work
+hours. Everything else (work hours, attention, quiet mode) gates strict mode exactly like the
+other modes, so it never fires while you present, are away, or outside your work hours.
 
 ## The logical day
 
@@ -419,13 +437,15 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q     # about 1,400 tests, about 2 m
   every widget. `--readme` refreshes the images in `docs/screenshots/`.
 
 **CI** (`.github/workflows/ci.yml`) runs the full suite and `--self-test` on Linux with Python
-3.10 and 3.13, plus a frozen-build smoke test on 3.13. On Windows (3.13) it runs the platform and
+3.10 and 3.13, plus a frozen-build smoke test on 3.13. On Windows and macOS (3.13) it runs the platform and
 logic tests and the self-test. Widget-level tests run on Linux, where offscreen fonts and metrics
 are stable.
 
 ## Packaging
 
-- **PyInstaller** (`madhura.spec`): a windowed, one-folder build, `dist/Madhura/`. The
+- **PyInstaller** (`madhura.spec`): a windowed, one-folder build, `dist/Madhura/`, on every OS;
+  on macOS it is also wrapped as `dist/Madhura.app` (`BUNDLE`, bundle id
+  `io.github.snehccurry.madhura`, `icon.icns`, the version in Info.plist). The
   entry script is `packaging/entry.py`, which lives outside the package because PyInstaller puts
   the script's folder on its search path, where `madhura/platform` would shadow the standard
   library's `platform`.
@@ -443,9 +463,11 @@ are stable.
   onboarding, shortcuts and wrap-up sheets, and a focus session. It fails with exit code 1 on any
   import error, missing asset, page fallback, ERROR log, unhandled exception or Qt critical
   message. CI runs it on every build.
-- **Releases:** pushes to `main`, `v*` tags and manual runs build `Madhura-<version>-windows-x64.zip`
-  on Windows after both test jobs pass. A `vX.Y.Z` tag must match `__version__`, and it publishes
-  the zip as a GitHub release.
+- **Releases:** pushes to `main`, `v*` tags and manual runs build, after the Linux, Windows and
+  macOS test jobs pass, `Madhura-<version>-windows-x64.zip`, `Madhura-<version>-macos-arm64.zip`
+  (the `.app`, made with `ditto`) and `Madhura-<version>-linux-x64.tar.gz` (built on Ubuntu 22.04
+  for an older glibc, with `packaging/linux/install.sh`). Each build runs `--self-test`. A
+  `vX.Y.Z` tag must match `__version__`, and it publishes all three as a GitHub release.
 - **Python package:** `pyproject.toml` (setuptools ≥ 77, SPDX `license = "MIT"`) installs the
   `madhura` GUI script; `pip install .` and `python -m madhura` both work.
 

@@ -14,7 +14,11 @@ The open prompt times out after ``checkin_timeout_seconds`` of clock time (hover
 pauses it, resuming with ≥ 10 s) → 'missed'. Once "Focusing back" is chosen the answer is
 'drifted': the reason step answers itself after 6 s, and the service records it anyway if that
 step goes away (inline prompt left behind) or never finishes. Two consecutive misses pause the
-session at the fire time of the first one. Whenever focused time moves backwards (that pause,
+session at the fire time of the first one.
+
+Strict mode (``nudge_mode == "strict"``) makes check-ins spot checks: at most
+:data:`STRICT_INTERVAL_MINUTES` apart, no adaptive spacing, a random ±:data:`STRICT_JITTER`
+spread so they can't be anticipated, and a single miss pauses the session. Whenever focused time moves backwards (that pause,
 removed away time, an away/sleep pause) the schedule restarts one interval from it
 (:meth:`CheckInService.reanchor`). Pausing or ending the session closes an open prompt without a
 record.
@@ -44,6 +48,8 @@ __all__ = [
     "DEFER_RETEST_MS",
     "HOVER_RESUME_SECONDS",
     "REASON_FALLBACK_SECONDS",
+    "STRICT_INTERVAL_MINUTES",
+    "STRICT_JITTER",
 ]
 
 log = logging.getLogger(__name__)
@@ -56,6 +62,10 @@ HOVER_RESUME_SECONDS = 10.0
 #: "Focusing back" chosen: record 'drifted' if the reason step hasn't answered by then (it answers
 #: itself after 6 s; hovering the popup holds this too).
 REASON_FALLBACK_SECONDS = 16.0
+#: Strict mode: the longest base interval between check-ins (minutes).
+STRICT_INTERVAL_MINUTES = 5
+#: Strict mode: random spread of each interval (±40 %).
+STRICT_JITTER = 0.4
 #: Attention states that defer a due check-in.
 _DEFER_STATES = ("busy", "quiet", "away")
 
@@ -94,6 +104,7 @@ class CheckInService(QObject):
         self._ctx = ctx
         s = ctx.settings
         self._planner = CheckInPlanner(int(s.get("checkin_interval_minutes")), bool(s.get("checkin_adaptive")))
+        self._configure_planner()
         self._sid: int | None = None
         self._prompt: _Prompt | None = None
         self._popup: CheckInPopup | None = None
@@ -397,15 +408,29 @@ class CheckInService(QObject):
         if self._first_miss_epoch is None:
             self._first_miss_epoch = fired_epoch
         engine = self._ctx.engine
-        if self._misses < 2 or str(engine.state) != "focus" or engine.session_id != session_id:
+        if self._misses < self._misses_to_pause() or str(engine.state) != "focus" or engine.session_id != session_id:
             return
         at = self._first_miss_epoch
         self._reset_misses()
         self._miss_pause_sid = session_id
-        log.info("Two check-ins missed in a row; pausing the session retroactively")
+        log.info("%d check-in(s) missed in a row; pausing the session retroactively", self._misses_to_pause())
         engine.pause(at=at)
         self.reanchor()
         self.auto_paused.emit()
+
+    def _strict(self) -> bool:
+        return self._ctx.settings.get("nudge_mode") == "strict"
+
+    def _misses_to_pause(self) -> int:
+        return 1 if self._strict() else 2
+
+    def _configure_planner(self) -> None:
+        s = self._ctx.settings
+        interval = int(s.get("checkin_interval_minutes"))
+        if self._strict():
+            self._planner.configure(min(interval, STRICT_INTERVAL_MINUTES), False, jitter=STRICT_JITTER)
+        else:
+            self._planner.configure(interval, bool(s.get("checkin_adaptive")))
 
     def _reset_misses(self) -> None:
         self._misses = 0
@@ -494,8 +519,8 @@ class CheckInService(QObject):
 
     def _on_setting(self, key: str) -> None:
         s = self._ctx.settings
-        if key in ("checkin_interval_minutes", "checkin_adaptive"):
-            self._planner.configure(int(s.get("checkin_interval_minutes")), bool(s.get("checkin_adaptive")))
+        if key in ("checkin_interval_minutes", "checkin_adaptive", "nudge_mode"):
+            self._configure_planner()
         elif key == "checkin_enabled" and not s.get("checkin_enabled"):
             self._drop_prompt()
             self._set_deferred(False)

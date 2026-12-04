@@ -269,14 +269,15 @@ def test_choice_cards_keyboard_and_mouse(qapp, fresh_shell: AppContext, qtbot) -
     from madhura.ui.pages._settings_kit import NUDGE_CHOICES
 
     cards = ChoiceCards(NUDGE_CHOICES, "gentle")
-    cards.resize(460, 240)
+    cards.resize(460, 320)
     cards.show()
     pump()
     changes: list[object] = []
     cards.valueChanged.connect(changes.append)
     key(cards, K.Key_Down)
     key(cards, K.Key_Down)
-    assert cards.value() == "off" and changes == ["firm", "off"]
+    key(cards, K.Key_Down)
+    assert cards.value() == "off" and changes == ["firm", "strict", "off"]
     key(cards, K.Key_Down)  # wraps
     assert cards.value() == "gentle"
     key(cards, K.Key_End)

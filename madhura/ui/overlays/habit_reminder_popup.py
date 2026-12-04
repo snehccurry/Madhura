@@ -103,9 +103,10 @@ class _ReminderRow(QWidget):
 
     actioned = Signal(int, str)
 
-    def __init__(self, item: ReminderItem, compact: bool, parent: QWidget | None = None) -> None:
+    def __init__(self, item: ReminderItem, compact: bool, parent: QWidget | None = None, *, strict: bool = False) -> None:
         super().__init__(parent)
         self.item = item
+        self.strict = strict
         self.compact = compact
         size = "sm" if compact else "md"
         v = _vbox(self, 10 if compact else 14)
@@ -141,6 +142,10 @@ class _ReminderRow(QWidget):
             buttons.addWidget(btn)
         buttons.addStretch(1)
         v.addLayout(buttons)
+        if strict:
+            # Strict mode: do it or skip it, no "later".
+            self.snooze_button.hide()
+            self.skip_button.setToolTip("Skip it today, on purpose")
         self.done_button.clicked.connect(lambda: self.actioned.emit(self.item.habit_id, "done"))
         self.snooze_button.clicked.connect(lambda: self.actioned.emit(self.item.habit_id, "snooze"))
         self.skip_button.clicked.connect(lambda: self.actioned.emit(self.item.habit_id, "skip"))
@@ -232,6 +237,14 @@ class HabitReminderPopup(FloatingPanel):
         self._confirm_timer.timeout.connect(self._finish_confirmation)
 
     # ------------------------------------------------------------------ content
+    def is_strict(self) -> bool:
+        """Strict mode: rows have no snooze and the panel has no close button."""
+        ctx = self._ctx
+        try:
+            return ctx is not None and ctx.settings.get("nudge_mode") == "strict"
+        except (AttributeError, KeyError):
+            return False
+
     def items(self) -> list[ReminderItem]:
         """Items currently listed (at most :data:`MAX_ROWS`)."""
         return list(self._items[:MAX_ROWS])
@@ -262,7 +275,10 @@ class HabitReminderPopup(FloatingPanel):
             self.confirm_box.hide()
         shown = self._items[:MAX_ROWS]
         compact = self._total > 1
-        same = [r.item.habit_id for r in self._rows] == [i.habit_id for i in shown] and all(r.compact == compact for r in self._rows)
+        strict = self.is_strict()
+        same = [r.item.habit_id for r in self._rows] == [i.habit_id for i in shown] and all(
+            r.compact == compact and r.strict == strict for r in self._rows
+        )
         if same:
             for row, item in zip(self._rows, shown, strict=False):
                 row.set_item(item)
@@ -273,7 +289,7 @@ class HabitReminderPopup(FloatingPanel):
         self.more_label.setText(f"+{extra} more ·" if extra > 0 else "")
         self.more_row.setVisible(extra > 0)
         self.rows_box.setVisible(bool(shown))
-        self.close_button.setVisible(bool(shown))
+        self.close_button.setVisible(bool(shown) and not self.is_strict())
         self.setAccessibleDescription(", ".join(f"{i.name} {i.label}" for i in shown))
         self.disable_child_focus()
 
@@ -289,7 +305,7 @@ class HabitReminderPopup(FloatingPanel):
         for i, item in enumerate(shown):
             if i:
                 self.rows_layout.addWidget(_Divider(self.rows_box))
-            row = _ReminderRow(item, compact, self.rows_box)
+            row = _ReminderRow(item, compact, self.rows_box, strict=self.is_strict())
             row.actioned.connect(self.actioned)
             self.rows_layout.addWidget(row)
             self._rows.append(row)

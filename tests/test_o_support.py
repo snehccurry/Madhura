@@ -43,7 +43,7 @@ def dispose_octx(ctx: AppContext, qapp: QApplication, *, release: bool = True) -
 
     shutdown(ctx)
     for svc in (ctx.checkins, ctx.nudges, ctx.away):
-        for attr in ("popup", "panel"):
+        for attr in ("popup", "panel", "overlay"):
             panel = getattr(svc, attr, None) if svc is not None else None
             if panel is not None:
                 try:

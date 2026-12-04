@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from madhura.services.habit_reminders import HabitReminderService
     from madhura.services.notifier import Notifier
     from madhura.services.nudge_service import NudgeService
+    from madhura.services.rest_service import RestService
     from madhura.services.sound import SoundPlayer
     from madhura.ui.overlays.pill import PillController
     from madhura.ui.theme import ThemeManager
@@ -166,6 +167,8 @@ class AppContext:
     window: WindowController | None = None
     checkins: CheckInService | None = None
     nudges: NudgeService | None = None
+    #: Rest log and strict mode's rest budget (``services.rest_service``).
+    rest: RestService | None = None
     habit_reminders: HabitReminderService | None = None
     pill: PillController | None = None
     away: AwayService | None = None

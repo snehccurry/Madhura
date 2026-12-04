@@ -41,6 +41,34 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _system_clock_24h() -> Iterator[None]:
+    """Pin the OS time format that ``time_format = "system"`` resolves to: 24-hour, like CI's
+    Linux C locale. Without this, the clock-text assertions depend on the machine running the
+    tests (a 12-hour Windows locale reads "10:00 AM")."""
+    from madhura import context
+
+    saved = list(context._SYSTEM_24H)
+    context._SYSTEM_24H[:] = [True]
+    yield
+    context._SYSTEM_24H[:] = saved
+
+
+@pytest.fixture(autouse=True)
+def _no_real_user_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app's attention monitor never reads this machine's real keyboard/mouse idle time or
+    presentation state: tests see "can't tell" (None) and "available", as on headless CI. Without
+    this, moving the mouse while the suite runs (idle < 2 s holds back firm nudges) or a
+    full-screen app (busy) changes the outcome. Tests that need idle time set it themselves;
+    ``madhura.platform.idle`` itself stays real for the platform tests."""
+    from types import SimpleNamespace
+
+    from madhura.services import attention
+
+    monkeypatch.setattr(attention, "platform_idle", SimpleNamespace(get_idle_seconds=lambda: None))
+    monkeypatch.setattr(attention, "platform_attention", SimpleNamespace(system_attention=lambda: "available"))
+
+
+@pytest.fixture(autouse=True)
 def _qt_hygiene() -> Iterator[None]:
     """Leave no Qt state behind: after every test (and after its own fixtures' teardown) drop the
     popup stack, hide open popups, delete every leftover parentless window (pills, panels, main

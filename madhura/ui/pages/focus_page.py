@@ -268,9 +268,10 @@ class FocusPage(QWidget):
             self.away_banner.hide()
         if self._nudge_visible and paused:
             self.paused_nudge_banner.set_text(f"Still paused on {_quote(engine.task)}")
-            self.paused_nudge_banner.set_actions(
-                [("Resume", self._resume), ("Finish", self._finish), ("Snooze ▾", self._open_paused_snooze)]
-            )
+            actions = [("Resume", self._resume), ("Finish", self._finish)]
+            if self._ctx.settings.get("nudge_mode") != "strict":
+                actions.append(("Snooze ▾", self._open_paused_snooze))
+            self.paused_nudge_banner.set_actions(actions)
             self.paused_nudge_banner.show()
         else:
             self.paused_nudge_banner.hide()

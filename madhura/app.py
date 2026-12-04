@@ -301,6 +301,12 @@ def _nudges(ctx: AppContext) -> object:
     return NudgeService(ctx)
 
 
+def _rest(ctx: AppContext) -> object:
+    from madhura.services.rest_service import RestService
+
+    return RestService(ctx)
+
+
 def _away(ctx: AppContext) -> object:
     from madhura.services.away_service import AwayService
 
@@ -317,6 +323,7 @@ def start_services(ctx: AppContext) -> None:
     """Create the feature services, connect app-level signals, then ``engine.restore()`` (last)."""
     _construct(ctx, "pill", _pill)
     _construct(ctx, "checkins", _checkins)
+    _construct(ctx, "rest", _rest)
     _construct(ctx, "nudges", _nudges)
     _construct(ctx, "away", _away)
     _construct(ctx, "habit_reminders", _habit_reminders)

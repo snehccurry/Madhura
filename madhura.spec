@@ -1,11 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: the one-folder desktop build of Madhura (Windows first; Linux works too).
+"""PyInstaller spec: the desktop build of Madhura for Windows, macOS and Linux.
 
     pip install -r requirements-dev.txt          # PyInstaller >= 6.10
     pyinstaller --noconfirm madhura.spec
     dist/Madhura/Madhura --self-test             # headless completeness check: exit 0 = OK
 
-Output: ``dist/Madhura/`` — the ``Madhura`` executable (windowed, no console; no UPX, which
+Output: ``dist/Madhura/`` on every OS, plus ``dist/Madhura.app`` on macOS — the ``Madhura`` executable (windowed, no console; no UPX, which
 trips antivirus heuristics) and ``_internal/`` (Python, Qt and ``madhura/assets``; at run time
 ``sys._MEIPASS`` points there, which is what ``madhura.paths.asset()`` resolves against).
 
@@ -16,6 +16,8 @@ trips antivirus heuristics) and ``_internal/`` (Python, Qt and ``madhura/assets`
   raster-painted) and the PDF image-format plugin with the Qt PDF library it drags in.
 * On Windows the executable gets the app icon and a version resource (FileDescription /
   ProductName "Madhura", version from ``madhura.__version__``, copyright from LICENSE).
+* On macOS the folder is also wrapped as ``Madhura.app`` (``BUNDLE``) with ``icon.icns``, a bundle
+  id and an Info.plist carrying the same version. The app is not code-signed.
 """
 
 import re
@@ -26,6 +28,8 @@ from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).resolve()  # noqa: F821 - SPECPATH is injected by PyInstaller
 NAME = "Madhura"
+#: macOS bundle identifier (also the LaunchAgent label, see madhura/platform/autostart.py).
+BUNDLE_ID = "io.github.snehccurry.madhura"
 #: Windows version resource "CompanyName"; left out of the resource while blank.
 COMPANY = ""
 
@@ -172,3 +176,28 @@ coll = COLLECT(  # noqa: F821
     upx_exclude=[],
     name=NAME,
 )
+
+
+def _info_plist(version: str) -> dict:
+    """Info.plist entries of the macOS app bundle."""
+    return {
+        "CFBundleName": NAME,
+        "CFBundleDisplayName": NAME,
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "NSHumanReadableCopyright": _copyright(),
+        "NSHighResolutionCapable": True,
+        "LSApplicationCategoryType": "public.app-category.productivity",
+        "LSMinimumSystemVersion": "11.0",
+    }
+
+
+if sys.platform == "darwin":
+    app = BUNDLE(  # noqa: F821
+        coll,
+        name=f"{NAME}.app",
+        icon=str(ICON_PATH) if ICON_PATH is not None and ICON_PATH.is_file() else None,
+        bundle_identifier=BUNDLE_ID,
+        version=VERSION,
+        info_plist=_info_plist(VERSION),
+    )
