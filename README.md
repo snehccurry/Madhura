@@ -52,6 +52,23 @@ Madhura is built on a few promises:
 
 Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGELOG.md).
 
+## Screenshots
+
+Framed mockups of the real app, rendered from the screenshots in [`docs/screenshots/`](docs/screenshots) (demo data).
+
+<img src="docs/mockups/01-hero.webp" width="900" alt="Madhura on a laptop during a focus session: the timer ring at 24:02 of 45 minutes, a check-in panel and the mini timer">
+
+<p>
+<img src="docs/mockups/02-plan-your-next-hour.webp" width="49%" alt="The Focus page with Plan your next hour, Up next and the parking lot, and the Session complete summary">
+<img src="docs/mockups/03-check-ins.webp" width="49%" alt="A running session with a 'Still on Prepare slides for Thursday's sync?' check-in and the 'What pulled you?' reasons">
+<img src="docs/mockups/04-habits.webp" width="49%" alt="The Habits page with cues, streaks and an Auto habit, and a habit reminder with Done, Snooze 15m and Skip today">
+<img src="docs/mockups/05-insights.webp" width="49%" alt="Insights for 30 days in light and dark: focus time, focus score, daily focus chart and heatmap">
+<img src="docs/mockups/06-accountability.webp" width="49%" alt="Settings, Accountability: nudges Off, Gentle, Firm or Strict, rest budget, work days and hours, and a 'What's next?' nudge">
+<img src="docs/mockups/07-windows-macos-linux.webp" width="49%" alt="Madhura in a Windows window, a macOS window and a Linux window side by side">
+</p>
+
+Regenerate them with `node tools/mockups/generate.mjs` after `python tools/screenshots.py --readme` (see [Development](#development)).
+
 ## Features
 
 ### Focus & planning
@@ -106,6 +123,8 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 
 For days when gentle reminders aren't enough, choose **Strict** in Settings → Accountability (or
 during the first-run setup). During your work hours:
+
+<img src="docs/screenshots/settings-accountability-dark.png" width="900" alt="Settings, Accountability: Nudges set to Gentle with Off, Firm and Strict beside it, Nudge after 5 min, the strict-mode Rest budget (45 min) and Longest rest (15 min), work days Monday to Friday and work hours 09:00 to 18:00">
 
 - **Madhura covers your screen between blocks.** At most a minute after a block or a rest ends, a
   dimmed backdrop and a card come up above every window and stay until you choose what's next:
@@ -389,6 +408,8 @@ Handy tools:
 - `python tools/seed_demo.py --data-dir /tmp/madhura-demo` seeds 8 weeks of realistic demo data.
   Then run `MADHURA_DATA_DIR=/tmp/madhura-demo python -m madhura`.
 - `python tools/ui_gallery.py` renders the UI kit, every widget in its states, to PNGs.
+- `node tools/mockups/generate.mjs` frames the README screenshots into the mockups in
+  `docs/mockups/` (run `npm install` in `tools/mockups/` once; it uses your installed Chrome).
 - `python tools/make_assets.py` re-renders the app icon (`icon.png`, `icon.ico`, `icon.icns`).
 - `python tools/check_docs.py` checks that the links, images, anchors and tables in these docs
   resolve.
@@ -415,7 +436,7 @@ Madhura/
 │   └── assets/              app icon and the notification chime
 ├── tests/                   pytest + pytest-qt suite, end-to-end flows
 ├── tools/                   screenshots, demo data, gallery, icon, docs check
-├── docs/                    ARCHITECTURE.md and the README screenshots
+├── docs/                    ARCHITECTURE.md, the README screenshots and mockups
 ├── packaging/               PyInstaller entry script, Linux install.sh
 ├── madhura.spec             PyInstaller build (Windows, macOS .app, Linux)
 ├── .github/workflows/       CI: tests, Windows/macOS/Linux builds, releases

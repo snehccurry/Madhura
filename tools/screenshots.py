@@ -53,6 +53,14 @@ WINDOW_POS = (120, 80)
 SCREEN_SIZE = (1920, 1200)  # logical; the pill and panels sit at its bottom-right
 HERO_SIZE = (1600, 1000)
 THEMES = ("dark", "light")
+#: Colour emoji fonts, first found wins (read from the OS, never downloaded). Qt's offscreen
+#: platform only sees application fonts, so without one habit emoji render as empty boxes.
+EMOJI_FONTS: tuple[str, ...] = (
+    "C:/Windows/Fonts/seguiemj.ttf",
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/System/Library/Fonts/Apple Color Emoji.ttc",
+)
 
 #: Every shot, in the order it is rendered (``--only`` filters the files written).
 SHOTS: tuple[str, ...] = (
@@ -65,6 +73,7 @@ SHOTS: tuple[str, ...] = (
     "insights_12w",
     "insights_7d_full",
     "settings_top",
+    "settings_accountability",
     "settings_sound",
     "settings_appearance",
     "settings_data",
@@ -112,6 +121,7 @@ README_SHOTS: tuple[tuple[str, str, str], ...] = (
     ("insights_30d", "light", "insights-30d-light.png"),
     ("wrap_up", "dark", "wrap-up-dark.png"),
     ("settings_top", "dark", "settings-dark.png"),
+    ("settings_accountability", "dark", "settings-accountability-dark.png"),
     ("onboarding_1", "dark", "onboarding-welcome-dark.png"),
 )
 
@@ -129,7 +139,9 @@ def _prepare_environment(scale: float, root: Path) -> None:
     width, height = (round(v * scale) for v in SCREEN_SIZE)
     screen = {"name": "Desktop", "x": 0, "y": 0, "width": width, "height": height, "logicalDpi": 96, "dpr": 1}
     config.write_text(json.dumps({"screens": [screen]}), encoding="utf-8")
-    os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config}"
+    # The platform string splits on ":", so a Windows drive letter can't be in it: the file is
+    # named relative to the working directory, which main() points at *root* while Qt starts.
+    os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config.name}"
     os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
     for key in ("QT_SCREEN_SCALE_FACTORS", "QT_ENABLE_HIGHDPI_SCALING", "QT_AUTO_SCREEN_SCALE_FACTOR"):
         os.environ.pop(key, None)
@@ -146,6 +158,16 @@ _PLATFORM_NOISE = (
     "This plugin does not support",
     "QPlatformNativeInterface::systemTrayWindowChanged",
 )
+
+
+def _register_emoji_font() -> None:
+    """Make a colour emoji font available to the offscreen platform (glyph fallback)."""
+    from PySide6.QtGui import QFontDatabase
+
+    for path in EMOJI_FONTS:
+        if Path(path).is_file() and QFontDatabase.addApplicationFont(path) >= 0:
+            return
+    print("no colour emoji font found: habit emoji will render as boxes", file=sys.stderr)
 
 
 def _install_message_filter() -> None:
@@ -558,7 +580,7 @@ class Shooter:
         self.pump(4)
         settings.verticalScrollBar().setValue(0)
         self.grab_window("settings_top")
-        for title, name in (("Sound", "settings_sound"), ("Appearance", "settings_appearance"), ("Data", "settings_data")):
+        for title, name in (("Accountability", "settings_accountability"), ("Sound", "settings_sound"), ("Appearance", "settings_appearance"), ("Data", "settings_data")):
             group = settings.groups[title]
             y = group.mapTo(settings.widget(), group.rect().topLeft()).y()
             settings.verticalScrollBar().setValue(max(0, y - 24))
@@ -846,9 +868,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         legacy_import.find_legacy_habits = lambda: []  # never scan the real home directory
         _install_message_filter()
-        app = QApplication.instance() or QApplication([sys.argv[0]])
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            app = QApplication.instance() or QApplication([sys.argv[0]])
+        finally:
+            os.chdir(cwd)
         app.setStyle("Fusion")
         app.setCursorFlashTime(0)  # a steady text cursor
+        _register_emoji_font()
         fonts.apply_app_font(app)
         install_wheel_guard(app)
 
