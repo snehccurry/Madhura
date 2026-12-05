@@ -76,6 +76,10 @@ Regenerate them with `node tools/mockups/generate.mjs` after `python tools/scree
 
 ## Features
 
+A focus session in progress: the main window with the timer ring, a quiet check-in and the mini timer at the edge of the screen.
+
+<img src="docs/screenshots/hero-dark.png" width="900" alt="Madhura during a focus session: the main window with the timer ring, a check-in panel asking 'Still on Prepare slides for Thursday's sync?' and the mini timer in the corner of the screen">
+
 ### Focus & planning
 
 <img src="docs/screenshots/focus-planning-dark.png" width="900" alt="The Focus page: greeting, goal ring and streak, the 'Plan your next hour' card with duration chips and Lock in, Up next tasks, today's sessions and the parking lot">
