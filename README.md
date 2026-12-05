@@ -12,8 +12,6 @@ Decide what the next block of time is for, then let Madhura quietly help you sta
 <p>
 <a href="https://github.com/snehccurry/Madhura/actions/workflows/ci.yml"><img src="https://github.com/snehccurry/Madhura/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7A86FF" alt="MIT License"></a>
-<img src="https://img.shields.io/badge/python-3.10%2B-7A86FF" alt="Python 3.10+">
-<img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-7A86FF" alt="Windows, Linux and macOS">
 </p>
 
 <p>
@@ -24,9 +22,18 @@ Decide what the next block of time is for, then let Madhura quietly help you sta
 <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<img src="docs/screenshots/hero-dark.png" width="900" alt="Madhura during a focus session: the main window with the timer ring, a check-in panel asking 'Still on Prepare slides for Thursday's sync?' and the mini timer in the corner of the screen">
+<img src="docs/mockups/01-hero.webp" width="900" alt="Madhura on a laptop during a focus session: the timer ring at 24:02 of 45 minutes, a check-in panel and the mini timer">
 
 </div>
+
+## What you get
+
+- **Hours that go where you meant them to.** Name one thing, pick a length from 15 to 90 minutes (or 5 to 240), and Lock in.
+- **Gentle accountability.** About every 7 minutes a quiet check-in asks whether you're still on it, and coming back counts.
+- **A timer that stays out of your way.** The window shrinks to a small floating timer that never takes the keyboard.
+- **Days that don't drift.** Between blocks, Madhura nudges you to plan the next one: Gentle, Firm or Strict, or off.
+- **Small habits that stick.** Habits with cues and forgiving streaks.
+- **An honest picture of your focus.** Insights over 7 days, 30 days or 12 weeks, with CSV export. Your data stays on your computer.
 
 ## Why Madhura
 
@@ -55,8 +62,6 @@ Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGE
 ## Screenshots
 
 Framed mockups of the real app, rendered from the screenshots in [`docs/screenshots/`](docs/screenshots) (demo data).
-
-<img src="docs/mockups/01-hero.webp" width="900" alt="Madhura on a laptop during a focus session: the timer ring at 24:02 of 45 minutes, a check-in panel and the mini timer">
 
 <p>
 <img src="docs/mockups/02-plan-your-next-hour.webp" width="49%" alt="The Focus page with Plan your next hour, Up next and the parking lot, and the Session complete summary">
@@ -465,7 +470,7 @@ Have another idea? [Open an issue](https://github.com/snehccurry/Madhura/issues)
 
 ## Credits & license
 
-- Madhura was created by **Abhay Gaur**. Copyright © 2026 Федор Глеб | Abhay/Abhi Gaur. Released under the [MIT License](LICENSE).
+- Built by Abhay Gaur, founder of [Longai Industries](https://longai-industries.pages.dev/). Copyright © 2026 Федор Глеб | Abhay/Abhi Gaur. Released under the [MIT License](LICENSE).
 - Notification sound: *"New Notification 041"* by **Universfield** via [Pixabay](https://pixabay.com/).
 - Typeface on Linux and macOS: [Inter](https://rsms.me/inter/) by The Inter Project Authors, bundled under the [SIL Open Font License 1.1](madhura/assets/fonts/OFL.txt). Windows uses Segoe UI.
 - Built with [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/). The Windows build bundles Qt and PySide6, which are available under the LGPLv3.
