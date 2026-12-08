@@ -105,11 +105,11 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 <img src="docs/screenshots/checkin-reasons-dark.png" width="45%" alt="After 'Focusing back': 'What pulled you? (optional)' with Phone, Social media, Messages, Email, Browsing, Daydreaming and Other">
 </p>
 
-- **"Still on it?"** every 7 minutes of *focused* time (choose 5–30 in Settings). When Madhura's Focus page is in front, the question appears inline (answer with <kbd>F</kbd> or <kbd>B</kbd>). Otherwise a small panel slides in at the bottom-right of your screen without taking keyboard focus.
+- **"Still on it?"** every 7 minutes of *focused* time. In Settings choose anything from **every 30 seconds** (1 and 2 minutes too, for when you want it constant) up to every 30 minutes. When Madhura's Focus page is in front, the question appears inline (answer with <kbd>F</kbd> or <kbd>B</kbd>). Otherwise a small panel slides in at the bottom-right of your screen without taking keyboard focus.
 - **"Focusing back"** optionally asks what pulled you away: Phone, Social media, Messages, Email, Browsing, Daydreaming or Other. Insights later shows your most common pulls.
 - **Adaptive spacing.** After 3 focused answers in a row the next check-in comes 1.5× later, after 6 in a row 2× later. A drift or a miss resets it.
-- **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. Two misses in a row pause the session from the first one (*"Paused · were you away?"*).
-- **Respectful timing.** No check-in in a session's last minute. Check-ins wait while you present or run a full-screen app (Windows) and during *Quiet for 1 hour* (tray menu), and at most one is shown when you're back. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
+- **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. Two misses in a row pause the session from the first one (*"Paused · were you away?"*), or from when you went idle if that was earlier. The asking doesn't stop there: while the session sits paused like that, *"Back on <task>?"* keeps coming every interval until you answer, and either answer resumes it.
+- **Never stops when you're away.** By default check-ins, nudges and habit reminders keep coming while you're idle, away from the computer or in a full-screen app (Settings → Accountability → *Keep nudging when I'm away*). Only *Quiet for 1 hour* (tray menu) holds them back. Turn the switch off and they wait while you present, run a full-screen app or are away, and at most one check-in is shown when you're back. No check-in comes in a session's last minute. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
 - **The mini timer** floats above your windows and shows the minutes left. Hover to expand it (time, task, pause and open), drag it anywhere (it snaps to screen edges and remembers its spot per monitor), double-click to open Madhura, right-click for a menu. It appears when the main window is hidden; set it to *Always* or *Never* in Settings.
 
 <p align="center">
@@ -122,7 +122,7 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 <img src="docs/screenshots/nudge-dark.png" width="428" alt="A nudge: 'What's next? Plan your next block to stay intentional.' with a one-click 'Start Refactor the onboarding… · 90m', Snooze and Done for today">
 </p>
 
-- When you're between blocks during your work hours (Mon–Fri, 09:00–18:00 by default) and a few idle minutes have passed (5 by default), Madhura asks **"What's next?"**
+- When you're between blocks during your work hours (Mon–Fri, 09:00–18:00 by default) and a few idle minutes have passed (5 by default), Madhura asks **"What's next?"**, even while you're away from the computer, so it's waiting when you come back
 - **One click to start.** The nudge offers your first Up next task, continuing your last task (if it ended less than 2 hours ago), or *Plan now*.
 - **Snooze** for 15 min, 30 min or 1 hour, or choose *In a meeting…*, which starts a 30- or 60-minute Meeting block. *Done for today* stops nudges until tomorrow.
 - **Choose how firm.** *Gentle* (default) is a small panel that hides itself after 30 seconds. *Firm* brings the Madhura window forward with a banner (the original "plan before you continue" behavior), but never steals the keyboard. *Strict* covers your screen until you choose (see [Strict mode](#strict-mode)). *Off* turns nudges off.

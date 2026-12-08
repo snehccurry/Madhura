@@ -2,8 +2,9 @@
 
 Eligible when ``nudge_mode`` is not "off" and: the engine is IDLE (or PAUSED for ≥ 20 min →
 "Still paused on <task>"), the time is inside work hours, nudges are neither snoozed
-(kv 'nudge_snooze_until') nor done for today (kv 'nudge_done_date' = logical date), attention is
-"available", and ``nudge_idle_minutes`` have passed since becoming idle (session/break end, app
+(kv 'nudge_snooze_until') nor done for today (kv 'nudge_done_date' = logical date), attention
+doesn't hold them back (quiet mode always does; busy / away only when ``nudge_when_away`` is off —
+by default nudges keep coming while you're away), and ``nudge_idle_minutes`` have passed since becoming idle (session/break end, app
 start, or input resuming after away). Repeats every ``nudge_idle_minutes`` while still eligible.
 
 * gentle → :class:`NudgePopup` (lowest stack priority, never alongside another panel, 30 s
@@ -40,6 +41,7 @@ from madhura.core.days import is_work_day
 from madhura.core.models import PlannedTask, Session, from_iso, to_date_str, to_iso
 from madhura.core.nudges import in_work_hours, work_window
 from madhura.core.timefmt import fmt_preset
+from madhura.services.attention import holds_nudges
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -431,7 +433,7 @@ class NudgeService(QObject):
             return None
         if not self._in_work_hours(ctx.clock.now()):
             return None
-        if ctx.attention.state() != "available":
+        if self._held():
             return None
         state = str(ctx.engine.state)
         if state == "idle":
@@ -441,6 +443,11 @@ class NudgeService(QObject):
             if since is not None and ctx.clock.time() - since >= self._paused_seconds():
                 return "paused"
         return None
+
+    def _held(self) -> bool:
+        """Attention holds nudges back: quiet mode always; busy / away unless `nudge_when_away`."""
+        ctx = self._ctx
+        return holds_nudges(ctx.attention.state(), bool(ctx.settings.get("nudge_when_away")))
 
     def _is_first_of_day(self) -> bool:
         ctx = self._ctx
@@ -502,7 +509,7 @@ class NudgeService(QObject):
             return False
         if self.is_done_for_today or (self.snoozed_until is not None and not self.strict):
             return False
-        if str(ctx.engine.state) != "idle" or ctx.attention.state() != "available":
+        if str(ctx.engine.state) != "idle" or self._held():
             return False
         now = ctx.clock.now()
         if self._in_work_hours(now):

@@ -4,6 +4,21 @@ All notable changes to Madhura are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] — 2026-12-08
+
+Check-ins as often as every 30 seconds, and nudging that never stops while you're away.
+
+### Added
+
+- **Check-ins every 30 seconds, 1 minute or 2 minutes** (Settings → Check-ins → *Interval*), next to the 5–30 minute choices. An open check-in never stays up longer than the interval, so *every 30 sec* really asks every 30 seconds.
+- **Keep nudging when I'm away** (Settings → Accountability, on by default). Check-ins, planning nudges and habit reminders keep coming while you're idle, away from the computer or in a full-screen app. *Quiet for 1 hour* still holds them; turning the switch off brings back the old wait-until-you're-back behavior.
+- **"Back on <task>?"** When missed check-ins (or being away at the end of a block) pause a session, Madhura keeps asking every interval of clock time until you answer. *Back on it* or *Focusing back* resumes the session and is recorded; an unanswered one isn't, because paused time never counts.
+
+### Fixed
+
+- A session that paused while you were away stopped all nudging until you came back ([#3](https://github.com/snehccurry/Madhura/issues/3)).
+- When missed check-ins pause a session, the pause now starts when you went idle if that was before the first miss, so no away time is counted as focus.
+
 ## [2.1.0] — 2026-12-03
 
 Strict mode, and Madhura on macOS and Linux as packaged apps.

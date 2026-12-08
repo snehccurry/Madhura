@@ -163,8 +163,11 @@ def checkin_status_text(
         return "Check-ins: " + " · ".join([*parts, "paused"]) if parts else "Check-ins paused"
     if next_in is not None and next_in >= 0:
         if remaining - next_in >= MIN_REMAINING_SECONDS:
-            minutes = max(1, int(math.ceil(next_in / 60.0 - 1e-9)))
-            parts.append(f"{'next' if parts else 'first'} in ~{minutes} min")
+            if next_in < 60.0:
+                when = f"{max(1, int(math.ceil(next_in - 1e-9)))} sec"
+            else:
+                when = f"{max(1, int(math.ceil(next_in / 60.0 - 1e-9)))} min"
+            parts.append(f"{'next' if parts else 'first'} in ~{when}")
         elif not parts:
             return "No check-ins this block"
     if parts:
@@ -1034,7 +1037,7 @@ class ActiveView(QWidget):
             self._prefill_next_block(force=False)
 
     def _on_setting(self, key: str) -> None:
-        if key in ("checkin_enabled", "checkin_interval_minutes", "time_format", "default_minutes", "day_start_hour"):
+        if key in ("checkin_enabled", "checkin_interval_minutes", "checkin_interval_seconds", "time_format", "default_minutes", "day_start_hour"):
             self.refresh()
 
     def _on_theme(self) -> None:

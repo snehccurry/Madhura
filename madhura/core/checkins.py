@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import random
 
-__all__ = ["CheckInPlanner", "MIN_REMAINING_SECONDS"]
+__all__ = ["CheckInPlanner", "MIN_REMAINING_SECONDS", "MIN_INTERVAL_MINUTES"]
 
 #: No check-in fires when less than this much session time remains.
 MIN_REMAINING_SECONDS = 60.0
+#: The shortest base interval (30 s, for people who want a check every half minute).
+MIN_INTERVAL_MINUTES = 0.5
 
 _STREAK_1_5X = 3
 _STREAK_2X = 6
@@ -26,8 +28,8 @@ class CheckInPlanner:
     be anticipated.
     """
 
-    def __init__(self, interval_minutes: int, adaptive: bool = True) -> None:
-        self._base = max(1.0, float(interval_minutes)) * 60.0
+    def __init__(self, interval_minutes: float, adaptive: bool = True) -> None:
+        self._base = max(MIN_INTERVAL_MINUTES, float(interval_minutes)) * 60.0
         self._adaptive = bool(adaptive)
         self._streak = 0
         self._last_fired: float | None = None
@@ -39,12 +41,12 @@ class CheckInPlanner:
     # ------------------------------------------------------------------ config
 
     def configure(
-        self, interval_minutes: int, adaptive: bool, jitter: float = 0.0, rng: random.Random | None = None
+        self, interval_minutes: float, adaptive: bool, jitter: float = 0.0, rng: random.Random | None = None
     ) -> None:
         """Change base interval / adaptivity / jitter mid-session (keeps the streak, re-plans the
         next due)."""
         anchor = self._last_fired if self._last_fired is not None else self._next_due - self._interval()
-        self._base = max(1.0, float(interval_minutes)) * 60.0
+        self._base = max(MIN_INTERVAL_MINUTES, float(interval_minutes)) * 60.0
         self._adaptive = bool(adaptive)
         self._jitter = min(0.9, max(0.0, float(jitter)))
         self._rng = rng if rng is not None else (random.Random() if self._jitter else None)

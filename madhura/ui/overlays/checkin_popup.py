@@ -73,6 +73,8 @@ def confirmation_text(response: str, task: str, next_in: float | None, remaining
     """The 1.2 s confirmation copy after an answer (without the leading check mark)."""
     if response == "focused":
         if next_in is not None and next_in > 0 and remaining - next_in >= _MIN_REMAINING:
+            if next_in < 60.0:
+                return f"Nice — next check-in in ~{max(1, int(math.ceil(next_in - 1e-9)))} sec"
             minutes = max(1, int(math.ceil(next_in / 60.0 - 1e-9)))
             return f"Nice — next check-in in ~{minutes} min"
         return "Nice — keep going"
@@ -198,11 +200,23 @@ class CheckInPopup(FloatingPanel):
         """The answer given (None until answered)."""
         return self._response
 
-    def set_question(self, task: str, focused_seconds: float, remaining_seconds: float, intro: bool = False) -> None:
-        """Fill the question page ("Still on <task>?", "23 min in · 22 left", optional intro)."""
+    def set_question(
+        self, task: str, focused_seconds: float, remaining_seconds: float, intro: bool = False, paused: bool = False
+    ) -> None:
+        """Fill the question page ("Still on <task>?", "23 min in · 22 left", optional intro).
+
+        *paused*: the session was paused for the user (missed check-ins / away) — "Back on
+        <task>?", and either answer resumes it."""
         self._task = (task or "").strip()
-        self.title.set_text(f"Still on {self._task or 'your task'}?")
-        self.meta.setText(meta_text(focused_seconds, remaining_seconds))
+        name = self._task or "your task"
+        if paused:
+            self.title.set_text(f"Back on {name}?")
+            self.meta.setText(f"Paused · {meta_text(focused_seconds, remaining_seconds)} · answer to resume")
+            self.focused_button.setText("Back on it")
+        else:
+            self.title.set_text(f"Still on {name}?")
+            self.meta.setText(meta_text(focused_seconds, remaining_seconds))
+            self.focused_button.setText("Focused")
         self.intro.setVisible(bool(intro))
         self._update_bar()
 

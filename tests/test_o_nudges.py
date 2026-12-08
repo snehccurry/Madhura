@@ -139,6 +139,7 @@ def test_never_alongside_another_panel(octx: AppContext) -> None:  # noqa: F811
 
 
 def test_input_resuming_after_away_restarts_grace(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     nudges = octx.nudges
     wait(octx, GRACE - 60)
     set_attention(monkeypatch, octx, "away")
@@ -177,6 +178,7 @@ def test_input_resuming_after_away_restarts_grace(octx: AppContext, monkeypatch:
     ],
 )
 def test_eligibility_matrix(octx: AppContext, monkeypatch: pytest.MonkeyPatch, setup: str, expected: str | None) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     nudges = octx.nudges
     s = octx.settings
     if setup == "mode_off":
