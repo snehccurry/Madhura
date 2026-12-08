@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from madhura.core.days import next_work_day
 from madhura.core.models import PlannedTask, Session, to_date_str
+from madhura.data.settings import checkin_interval_seconds, interval_label
 from madhura.core.timefmt import (
     fmt_date_long,
     fmt_date_short,
@@ -115,6 +116,7 @@ _SETTING_SECTIONS: dict[str, tuple[str, ...]] = {
     "default_minutes": ("plan",),
     "checkin_enabled": ("plan",),
     "checkin_interval_minutes": ("plan",),
+    "checkin_interval_seconds": ("plan",),
     "time_format": ("plan", "today", "nudge"),
     "daily_goal_minutes": ("header",),
     "work_days": ("header",),
@@ -502,7 +504,7 @@ class PlanCard(Card):
         s = self._ctx.settings
         ends = self._ctx.clock.now() + timedelta(minutes=minutes)
         if s.get("checkin_enabled"):
-            checkins = f"check-ins every {int(s.get('checkin_interval_minutes'))} min"
+            checkins = f"check-ins every {interval_label(checkin_interval_seconds(s))}"
         else:
             checkins = "check-ins off"
         self.helper.setText(f"Ends at {fmt_time(ends, self._ctx.use_24h())} · {checkins}")

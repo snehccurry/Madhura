@@ -22,7 +22,7 @@ from madhura.log import warn_once
 from madhura.platform import attention as platform_attention
 from madhura.platform import idle as platform_idle
 
-__all__ = ["AttentionMonitor", "QUIET_KEY", "AWAY_IDLE_SECONDS", "POLL_MS", "BUSY_POLL_MS"]
+__all__ = ["AttentionMonitor", "QUIET_KEY", "AWAY_IDLE_SECONDS", "POLL_MS", "BUSY_POLL_MS", "holds_nudges"]
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,19 @@ AVAILABLE = "available"
 BUSY = "busy"
 AWAY = "away"
 QUIET = "quiet"
+
+
+def holds_nudges(state: str, keep_when_away: bool) -> bool:
+    """True when attention *state* should hold nudges, habit reminders and check-ins back.
+
+    Quiet mode always does (the user asked for it). Busy and away only do when the user hasn't
+    asked to keep being nudged while away (setting ``nudge_when_away``)."""
+    state = str(state)
+    if state == QUIET:
+        return True
+    if state in (BUSY, AWAY):
+        return not keep_when_away
+    return False
 
 
 class AttentionMonitor(QObject):

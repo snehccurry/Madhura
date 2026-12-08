@@ -31,6 +31,9 @@ __all__ = [
     "PILL_MODES",
     "CHECKIN_INTERVALS",
     "CHECKIN_TIMEOUTS",
+    "CHECKIN_FAST_INTERVALS",
+    "checkin_interval_seconds",
+    "interval_label",
 ]
 
 log = logging.getLogger(__name__)
@@ -45,7 +48,24 @@ AFTER_START = ("mini", "stay")
 NUDGE_MODES = ("off", "gentle", "firm", "strict")
 PILL_MODES = ("hidden", "always", "never")
 CHECKIN_INTERVALS = (5, 7, 10, 15, 20, 30)
+#: Short check-in intervals in seconds (0 = use ``checkin_interval_minutes``).
+CHECKIN_FAST_INTERVALS = (0, 30, 60, 120)
 CHECKIN_TIMEOUTS = (30, 60, 120)
+
+
+def checkin_interval_seconds(settings: Any) -> int:
+    """The check-in interval in seconds: ``checkin_interval_seconds`` when set (30 / 60 / 120),
+    else ``checkin_interval_minutes`` × 60. *settings* is anything with ``get(key)``."""
+    fast = int(settings.get("checkin_interval_seconds") or 0)
+    return fast if fast > 0 else int(settings.get("checkin_interval_minutes")) * 60
+
+
+def interval_label(seconds: float) -> str:
+    """``"30 sec"`` / ``"1 min"`` / ``"7 min"``."""
+    seconds = int(round(float(seconds)))
+    if seconds < 60:
+        return f"{seconds} sec"
+    return f"{seconds // 60} min"
 
 
 @dataclass(frozen=True)
@@ -63,8 +83,10 @@ class Settings:
     after_start: str = "mini"
     checkin_enabled: bool = True
     checkin_interval_minutes: int = 7
+    checkin_interval_seconds: int = 0
     checkin_adaptive: bool = True
     checkin_timeout_seconds: int = 60
+    nudge_when_away: bool = True
     breaks_enabled: bool = True
     break_minutes: int = 5
     auto_start_break: bool = False
@@ -150,8 +172,10 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "after_start": _choice(AFTER_START),
     "checkin_enabled": _is_bool,
     "checkin_interval_minutes": _choice(CHECKIN_INTERVALS),
+    "checkin_interval_seconds": _choice(CHECKIN_FAST_INTERVALS),
     "checkin_adaptive": _is_bool,
     "checkin_timeout_seconds": _choice(CHECKIN_TIMEOUTS),
+    "nudge_when_away": _is_bool,
     "breaks_enabled": _is_bool,
     "break_minutes": _int_range(1, 30),
     "auto_start_break": _is_bool,

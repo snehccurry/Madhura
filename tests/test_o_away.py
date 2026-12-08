@@ -32,6 +32,9 @@ class Idle:
 def idle(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> Idle:  # noqa: F811
     fn = Idle(octx)
     monkeypatch.setattr(octx.attention, "input_idle_seconds", fn)
+    # These cover the away-time flow on its own; with ``nudge_when_away`` (the default) missed
+    # check-ins pause the session while away — see test_o_keep_asking.py.
+    octx.settings.update(nudge_when_away=False)
     return fn
 
 

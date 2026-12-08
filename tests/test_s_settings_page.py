@@ -507,7 +507,7 @@ def test_every_control_follows_external_changes_without_echo(s_shell: AppContext
     assert c["daily_goal_minutes"].value() == 3.0
     assert c["after_start"].value() == "stay"
     assert c["day_start_hour"].value() == 2
-    assert c["checkin_interval_minutes"].value() == 15
+    assert c["checkin_interval_minutes"].value() == 15 * 60  # the interval select holds seconds
     assert c["checkin_timeout_seconds"].value() == 30
     assert c["break_minutes"].value() == 12
     assert c["nudge_idle_minutes"].value() == 20

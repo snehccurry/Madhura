@@ -4,13 +4,18 @@ Timing comes from :class:`madhura.core.checkins.CheckInPlanner` on the engine's 
 seconds, evaluated on every ``engine.tick`` (one per displayed second while focusing — paused time
 never advances it). When a check-in is due:
 
-* input idle ≥ 300 s → suppressed (no record; the AwayService handles the idle time);
-* attention "busy" / "quiet" / "away" → deferred and re-tested every 15 s; a deferred check-in
-  that is overtaken by the next one is dropped (no record) so at most one shows afterwards;
+* quiet mode → deferred and re-tested every 15 s; a deferred check-in that is overtaken by the
+  next one is dropped (no record) so at most one shows afterwards;
+* with ``nudge_when_away`` (the default) nothing else holds a check-in back: it is asked while
+  you're idle, away or in a full-screen app too, and an unanswered one counts as missed;
+* with ``nudge_when_away`` off: input idle ≥ 300 s → suppressed (no record; the AwayService
+  handles the idle time), attention "busy" / "away" → deferred like quiet mode;
 * main window active on the Focus page (no sheet) → ``prompt_inline`` (the Focus page shows it
   and answers through :meth:`answer`); otherwise a :class:`CheckInPopup` in the popup stack.
 
-The open prompt times out after ``checkin_timeout_seconds`` of clock time (hovering the popup
+The interval is ``checkin_interval_seconds`` (30 s / 1 min / 2 min) when set, else
+``checkin_interval_minutes``. The open prompt times out after ``checkin_timeout_seconds`` of clock
+time, never longer than the interval (so a 30 s interval really asks every 30 s; hovering the popup
 pauses it, resuming with ≥ 10 s) → 'missed'. Once "Focusing back" is chosen the answer is
 'drifted': the reason step answers itself after 6 s, and the service records it anyway if that
 step goes away (inline prompt left behind) or never finishes. Two consecutive misses pause the
@@ -22,6 +27,11 @@ spread so they can't be anticipated, and a single miss pauses the session. Whene
 removed away time, an away/sleep pause) the schedule restarts one interval from it
 (:meth:`CheckInService.reanchor`). Pausing or ending the session closes an open prompt without a
 record.
+
+Asking never stops while you're away: when the session was paused *for* you (missed check-ins, or
+it paused while you were away) and ``nudge_when_away`` is on, a "Back on <task>?" check-in keeps
+coming every interval of clock time. Either answer resumes the session and is recorded; an
+unanswered one just closes (no record — the paused time already isn't counted).
 """
 
 from __future__ import annotations
@@ -35,6 +45,8 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from madhura.core.checkins import MIN_REMAINING_SECONDS, CheckInPlanner
+from madhura.data.settings import checkin_interval_seconds
+from madhura.services.attention import holds_nudges
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -66,8 +78,12 @@ REASON_FALLBACK_SECONDS = 16.0
 STRICT_INTERVAL_MINUTES = 5
 #: Strict mode: random spread of each interval (±40 %).
 STRICT_JITTER = 0.4
-#: Attention states that defer a due check-in.
+#: Attention states that can defer a due check-in (busy / away only with ``nudge_when_away`` off).
 _DEFER_STATES = ("busy", "quiet", "away")
+#: The shortest time an open prompt stays up before it counts as missed.
+MIN_TIMEOUT_SECONDS = 15.0
+#: While the session is paused for the user, the "Back on <task>?" schedule is checked this often.
+PAUSED_POLL_MS = 1_000
 
 
 @dataclass
@@ -82,6 +98,7 @@ class _Prompt:
     deadline: float
     hover_left: float | None = None  # seconds left, frozen while the popup is hovered
     answering: bool = False  # "Focusing back" chosen: 'drifted' by the reason step or the fallback
+    paused: bool = False  # asked while the session is paused for the user: answering resumes it
 
 
 class CheckInService(QObject):
@@ -103,8 +120,12 @@ class CheckInService(QObject):
         super().__init__(parent)
         self._ctx = ctx
         s = ctx.settings
-        self._planner = CheckInPlanner(int(s.get("checkin_interval_minutes")), bool(s.get("checkin_adaptive")))
+        self._planner = CheckInPlanner(checkin_interval_seconds(s) / 60.0, bool(s.get("checkin_adaptive")))
         self._configure_planner()
+        self._paused_next_due: float | None = None
+        self._paused_timer = QTimer(self)
+        self._paused_timer.setInterval(PAUSED_POLL_MS)
+        self._paused_timer.timeout.connect(self.evaluate_paused)
         self._sid: int | None = None
         self._prompt: _Prompt | None = None
         self._popup: CheckInPopup | None = None
@@ -139,9 +160,16 @@ class CheckInService(QObject):
             return
         engine = self._ctx.engine
         sid = engine.session_id
+        p = self._prompt
         self._drop_prompt(notify=False)
         if sid is None or not engine.is_active:
             return
+        if p is not None and p.paused and str(engine.state) == "paused":
+            # "Back on <task>?" answered while the session sat paused for the user: back to work.
+            engine.resume()
+            self.reanchor()
+            if engine.session_id != sid or not engine.is_active:
+                return
         self._record(sid, response, reason or None)
         self._planner.record(response)
         if response != "missed":
@@ -172,7 +200,7 @@ class CheckInService(QObject):
         p = self._prompt
         if p is None:
             return None
-        total = float(self._ctx.settings.get("checkin_timeout_seconds")) or p.timeout
+        total = p.timeout
         if p.answering:
             return 1.0
         return max(0.0, min(1.0, self._seconds_left(p) / max(1.0, total)))
@@ -271,13 +299,14 @@ class CheckInService(QObject):
             if self._deferred and remaining < MIN_REMAINING_SECONDS:
                 self._set_deferred(False)
             return
-        idle = ctx.attention.input_idle_seconds()
+        keep = self._keep_asking()
+        idle = None if keep else ctx.attention.input_idle_seconds()
         if idle is not None and idle >= IDLE_SUPPRESS_SECONDS:
             # Away from the keyboard: no prompt, no record; schedule the next one.
             self._planner.fired(focused)
             self._set_deferred(False)
             return
-        if ctx.attention.state() in _DEFER_STATES:
+        if holds_nudges(ctx.attention.state(), keep):
             # Drop deferred check-ins overtaken by the next due time (no record).
             interval = self._planner.current_interval
             while focused >= self._planner.next_due + interval:
@@ -293,18 +322,68 @@ class CheckInService(QObject):
         elif not deferred:
             self._defer_timer.stop()
 
-    def _fire(self) -> None:
+    def evaluate_paused(self) -> None:
+        """While the session is paused *for* the user (missed check-ins, or it paused while they
+        were away) and ``nudge_when_away`` is on: keep asking "Back on <task>?" every interval of
+        clock time. Runs on a 1 s timer while paused; tests call it after moving the FakeClock."""
+        ctx = self._ctx
+        engine = ctx.engine
+        if str(engine.state) != "paused":
+            self._stop_paused()
+            return
+        if not (self._enabled() and self._keep_asking() and self._auto_paused()):
+            self._drop_prompt()
+            self._stop_paused()
+            return
+        if self._prompt is not None:
+            self._service_prompt()
+            return
+        now = ctx.clock.time()
+        if self._paused_next_due is None:
+            self._paused_next_due = now + self._planner.base_interval
+        if now < self._paused_next_due or ctx.attention.state() == "quiet":
+            return
+        self._fire(paused=True)
+
+    def _auto_paused(self) -> bool:
+        """The session sits paused because Madhura paused it (not because the user did)."""
+        if self.paused_by_misses:
+            return True
+        away = getattr(self._ctx, "away", None)
+        try:
+            return bool(away is not None and away.paused_while_away)
+        except RuntimeError:
+            return False
+
+    def _start_paused(self) -> None:
+        """Paused: the first "Back on <task>?" is one interval of clock time from now."""
+        self._paused_next_due = self._ctx.clock.time() + self._planner.base_interval
+        if not self._paused_timer.isActive():
+            self._paused_timer.start()
+
+    def _stop_paused(self) -> None:
+        self._paused_timer.stop()
+        self._paused_next_due = None
+
+    def _timeout_seconds(self) -> float:
+        """``checkin_timeout_seconds``, but never longer than the interval (≥ 15 s)."""
+        timeout = float(self._ctx.settings.get("checkin_timeout_seconds"))
+        return max(MIN_TIMEOUT_SECONDS, min(timeout, self._planner.base_interval))
+
+    def _fire(self, paused: bool = False) -> None:
         ctx = self._ctx
         engine = ctx.engine
         sid = engine.session_id
         if sid is None:
             return
-        focused = engine.focused_seconds
-        self._planner.fired(focused)
-        self._set_deferred(False)
         now = ctx.clock.time()
-        timeout = float(ctx.settings.get("checkin_timeout_seconds"))
-        mode = "inline" if self._inline_possible() else "popup"
+        if paused:
+            self._paused_next_due = now + self._planner.base_interval
+        else:
+            self._planner.fired(engine.focused_seconds)
+        self._set_deferred(False)
+        timeout = self._timeout_seconds()
+        mode = "popup" if paused or not self._inline_possible() else "inline"
         self._prompt = _Prompt(
             session_id=sid,
             mode=mode,
@@ -312,6 +391,7 @@ class CheckInService(QObject):
             fired_at=ctx.clock.now().replace(microsecond=0),
             timeout=timeout,
             deadline=now + timeout,
+            paused=paused,
         )
         try:
             ctx.sound.play("checkin")
@@ -346,7 +426,8 @@ class CheckInService(QObject):
             log.debug("intro kv failed", exc_info=True)
         self._close_popup()
         popup = CheckInPopup(ctx, self)
-        popup.set_question(engine.task, engine.focused_seconds, engine.remaining_seconds, intro=intro)
+        paused = self._prompt is not None and self._prompt.paused
+        popup.set_question(engine.task, engine.focused_seconds, engine.remaining_seconds, intro=intro, paused=paused)
         popup.closed.connect(lambda p=popup: self._on_popup_closed(p))
         self._popup = popup
         popup.present()
@@ -390,7 +471,11 @@ class CheckInService(QObject):
             self.prompt_closed.emit()
         else:
             self._close_popup()
-        idle = ctx.attention.input_idle_seconds()
+        if p.paused:
+            # Still not back: no record (paused time isn't counted); ask again next interval.
+            self._paused_next_due = max(ctx.clock.time(), p.fired_epoch + self._planner.base_interval)
+            return
+        idle = None if self._keep_asking() else ctx.attention.input_idle_seconds()
         if idle is not None and idle >= IDLE_SUPPRESS_SECONDS:
             return  # went idle while asking: the away flow owns that time, no record
         engine = ctx.engine
@@ -411,6 +496,11 @@ class CheckInService(QObject):
         if self._misses < self._misses_to_pause() or str(engine.state) != "focus" or engine.session_id != session_id:
             return
         at = self._first_miss_epoch
+        away = getattr(self._ctx, "away", None)
+        idle_start = getattr(away, "idle_start", None) if away is not None else None
+        if idle_start is not None and at is not None:
+            # Already away before the first miss: none of that idle stretch is focus either.
+            at = min(at, float(idle_start))
         self._reset_misses()
         self._miss_pause_sid = session_id
         log.info("%d check-in(s) missed in a row; pausing the session retroactively", self._misses_to_pause())
@@ -421,12 +511,16 @@ class CheckInService(QObject):
     def _strict(self) -> bool:
         return self._ctx.settings.get("nudge_mode") == "strict"
 
+    def _keep_asking(self) -> bool:
+        """``nudge_when_away``: check-ins don't stop for idle, away or full-screen time."""
+        return bool(self._ctx.settings.get("nudge_when_away"))
+
     def _misses_to_pause(self) -> int:
         return 1 if self._strict() else 2
 
     def _configure_planner(self) -> None:
         s = self._ctx.settings
-        interval = int(s.get("checkin_interval_minutes"))
+        interval = checkin_interval_seconds(s) / 60.0
         if self._strict():
             self._planner.configure(min(interval, STRICT_INTERVAL_MINUTES), False, jitter=STRICT_JITTER)
         else:
@@ -498,6 +592,7 @@ class CheckInService(QObject):
 
     def _on_session_started(self, sid: int) -> None:
         self._drop_prompt()
+        self._stop_paused()
         self._miss_pause_sid = None
         self._sid = int(sid)
         self._planner.reset(0.0)
@@ -508,7 +603,10 @@ class CheckInService(QObject):
         state = str(state)
         if state != "focus":
             self._drop_prompt()
-        if state != "paused":
+        if state == "paused":
+            self._start_paused()
+        else:
+            self._stop_paused()
             self._miss_pause_sid = None
         if state in ("idle", "break"):
             self._sid = None
@@ -519,12 +617,16 @@ class CheckInService(QObject):
 
     def _on_setting(self, key: str) -> None:
         s = self._ctx.settings
-        if key in ("checkin_interval_minutes", "checkin_adaptive", "nudge_mode"):
+        if key in ("checkin_interval_minutes", "checkin_interval_seconds", "checkin_adaptive", "nudge_mode"):
             self._configure_planner()
         elif key == "checkin_enabled" and not s.get("checkin_enabled"):
             self._drop_prompt()
             self._set_deferred(False)
+        if key in ("checkin_enabled", "nudge_when_away") and str(self._ctx.engine.state) == "paused":
+            self._start_paused()  # re-tests on its next poll (stops itself when it doesn't apply)
+        elif key == "nudge_when_away" and self._deferred:
+            self.evaluate()
 
     def _on_attention(self, state: str) -> None:
-        if self._deferred and str(state) not in _DEFER_STATES:
+        if self._deferred and not holds_nudges(str(state), self._keep_asking()):
             self.evaluate()

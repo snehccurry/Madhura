@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from madhura.core.timefmt import fmt_preset, fmt_time
+from madhura.data.settings import checkin_interval_seconds, interval_label
 from madhura.platform import autostart
 from madhura.ui import animations, fonts, icons, theme
 from madhura.ui.pages._settings_kit import NUDGE_CHOICES, BackupFailed, import_legacy, shorten_path, work_hours_hint
@@ -376,9 +377,9 @@ class _NextSteps(QWidget):
             t1.setText("The timer stays in view")
             b1.setText("Madhura keeps its window open while you work.")
         if ctx.settings.get("checkin_enabled"):
-            minutes = int(ctx.settings.get("checkin_interval_minutes"))
+            every = interval_label(checkin_interval_seconds(ctx.settings))
             t2.setText("Quiet check-ins")
-            b2.setText(f"About every {minutes} minutes: still on it? One click, then back to work.")
+            b2.setText(f"About every {every}: still on it? One click, then back to work.")
             m2.set_icon("check_circle")
         else:
             t2.setText("Check-ins are off")
@@ -632,7 +633,7 @@ class OnboardingSheet(SheetContent):
         minutes = int(self.duration_chips.value() or FIRST_BLOCK_MINUTES)
         ends = ctx.clock.now() + timedelta(minutes=minutes)
         if ctx.settings.get("checkin_enabled"):
-            checkins = f"check-ins every {int(ctx.settings.get('checkin_interval_minutes'))} min"
+            checkins = f"check-ins every {interval_label(checkin_interval_seconds(ctx.settings))}"
         else:
             checkins = "check-ins off"
         self.preview.setText(f"Ends at {fmt_time(ends, ctx.use_24h())} · {checkins}")

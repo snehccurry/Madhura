@@ -229,6 +229,7 @@ def test_overlay_waits_while_typing_and_while_working_in_madhura(sctx: AppContex
 
 
 def test_overlay_goes_away_when_away_and_outside_work_hours(sctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    sctx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     wait(sctx, STRICT_GRACE_SECONDS)
     assert sctx.nudges.overlay is not None
     set_attention(monkeypatch, sctx, "away")

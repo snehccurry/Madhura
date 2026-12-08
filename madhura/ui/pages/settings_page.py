@@ -27,7 +27,12 @@ from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from madhura import __version__
-from madhura.data.settings import CHECKIN_INTERVALS
+from madhura.data.settings import (
+    CHECKIN_FAST_INTERVALS,
+    CHECKIN_INTERVALS,
+    checkin_interval_seconds,
+    interval_label,
+)
 from madhura.platform import IS_WINDOWS, autostart
 from madhura.ui import dialogs, fonts, theme
 from madhura.ui.pages._settings_kit import (
@@ -82,7 +87,10 @@ GROUP_TITLES: tuple[str, ...] = (
 )
 
 _TIMEOUT_OPTIONS = [(30, "30 seconds"), (60, "1 minute"), (120, "2 minutes")]
-_INTERVAL_OPTIONS = [(m, f"Every {m} min") for m in CHECKIN_INTERVALS]
+#: Check-in interval choices in seconds (30 s / 1 min / 2 min are for when you want it constant).
+_INTERVAL_OPTIONS = [(s, f"Every {interval_label(s)}") for s in CHECKIN_FAST_INTERVALS if s] + [
+    (m * 60, f"Every {m} min") for m in CHECKIN_INTERVALS
+]
 _SOUND_ROWS = (
     ("sound_checkin", "Check-ins", None),
     ("sound_complete", "Session complete", None),
@@ -355,7 +363,12 @@ class SettingsPage(PageScroll):
     def _build_checkins(self) -> None:
         g = self._group("Check-ins")
         self._toggle(g, "checkin_enabled", "Ask during sessions", "A quiet “Still on it?” while you focus. Only you see the answers.")
-        self._select(g, "checkin_interval_minutes", "Interval", "Counted in focused minutes.", _INTERVAL_OPTIONS)
+        interval = Select(_INTERVAL_OPTIONS, checkin_interval_seconds(self._ctx.settings), min_width=_SELECT_MIN_WIDTH)
+        interval.valueChanged.connect(self.set_checkin_interval)
+        self._syncers["checkin_interval_minutes"] = self._syncers["checkin_interval_seconds"] = (
+            lambda w=interval: w.set_value(checkin_interval_seconds(self._ctx.settings))
+        )
+        self._row(g, "checkin_interval_minutes", "Interval", "Counted in focused time. 30 sec asks all the time.", interval)
         self._toggle(g, "checkin_adaptive", "Adaptive spacing", "Space them out when you're consistently focused.")
         self._select(
             g,
@@ -364,6 +377,19 @@ class SettingsPage(PageScroll):
             "Unanswered check-ins count as missed — never as focused.",
             _TIMEOUT_OPTIONS,
         )
+
+    def set_checkin_interval(self, seconds: Any) -> None:
+        """Pick the check-in interval in seconds: 30 / 60 / 120 set ``checkin_interval_seconds``,
+        longer ones set ``checkin_interval_minutes`` (and clear the seconds)."""
+        seconds = int(seconds)
+        if seconds in CHECKIN_FAST_INTERVALS:
+            self._set("checkin_interval_seconds", seconds)
+            return
+        try:
+            self._ctx.settings.update(checkin_interval_seconds=0, checkin_interval_minutes=seconds // 60)
+        except (KeyError, ValueError):
+            log.exception("Rejected check-in interval %r", seconds)
+            self._syncers["checkin_interval_minutes"]()
 
     # ================================================================== Breaks
 
@@ -384,6 +410,12 @@ class SettingsPage(PageScroll):
         self._syncers["nudge_mode"] = lambda w=seg: w.set_value(self._get("nudge_mode"))
         self.nudge_row = self._row(g, "nudge_mode", "Nudges", NUDGE_EXPLANATIONS.get(self._get("nudge_mode"), ""), seg)
         self._int_stepper(g, "nudge_idle_minutes", "Nudge after", "Minutes between blocks before the first nudge.", 1, 60, " min")
+        self._toggle(
+            g,
+            "nudge_when_away",
+            "Keep nudging when I'm away",
+            "Nudges, habit reminders and check-ins keep coming while you're idle, away or full screen. Quiet mode still pauses them.",
+        )
         self._step(g, "rest_budget_minutes", "Rest budget", "Strict mode: rest you can log per day, breaks included.", 0, 240, 5)
         self._step(g, "rest_max_minutes", "Longest rest", "Strict mode: the most one rest can be.", 5, 30, 5)
 

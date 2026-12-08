@@ -7,8 +7,8 @@ log today, not snoozed, not satisfied by focus time).
 * **Lateness cap** — a reminder first noticed more than 120 min late (app launched late, machine
   asleep) is never shown that day; the habits page shows it as pending instead.
 * **Holding** — while the engine is in FOCUS, non-urgent reminders are held and delivered together
-  when the session ends, is paused or a break starts. While attention is busy (presenting), quiet
-  or away, *all* reminders are held (urgent only bypasses the focus hold) and delivered when
+  when the session ends, is paused or a break starts. While attention holds nudges (quiet mode;
+  busy / away only when `nudge_when_away` is off), *all* reminders are held (urgent only bypasses the focus hold) and delivered when
   attention is available again; an open panel is taken down (no snooze) when that happens.
 * **Panel** — one :class:`HabitReminderPopup` lists up to 3 habits (Done / Snooze 15m / Skip
   today). Closing it snoozes every listed habit for 15 min. After 3 snoozes of a habit in a day it
@@ -39,6 +39,7 @@ from madhura.core import habits as hcore
 from madhura.core.days import logical_date
 from madhura.core.models import COUNTED_OUTCOMES, Habit, from_date_str, from_iso, to_date_str, to_iso
 from madhura.core.timefmt import fmt_time
+from madhura.services.attention import holds_nudges
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -51,7 +52,7 @@ log = logging.getLogger(__name__)
 SNOOZES_KEY = "habit_snoozes"
 CHECK_INTERVAL_MS = 30_000
 STARTUP_DELAY_MS = 1_500
-#: Attention states that hold every reminder back.
+#: Attention states that can hold every reminder back (busy / away only with `nudge_when_away` off).
 HOLD_ATTENTION = ("busy", "quiet", "away")
 #: Strict mode: the chime repeats this often while reminders are left unanswered.
 STRICT_REPEAT_SECONDS = 5 * 60
@@ -351,7 +352,8 @@ class HabitReminderService(QObject):
 
     def _holding_all(self) -> bool:
         try:
-            return self._ctx.attention.state() in HOLD_ATTENTION
+            ctx = self._ctx
+            return holds_nudges(ctx.attention.state(), bool(ctx.settings.get("nudge_when_away")))
         except Exception:  # noqa: BLE001 - attention probing must never break reminders
             log.debug("attention.state() failed", exc_info=True)
             return False
@@ -551,7 +553,7 @@ class HabitReminderService(QObject):
     def _on_attention(self, state: str) -> None:
         if self._ctx.repo.closed:
             return
-        if str(state) in HOLD_ATTENTION:
+        if self._holding_all():
             if self._shown:
                 self._deliver()
         elif self._held:

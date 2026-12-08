@@ -447,6 +447,7 @@ def test_inline_prompt_closed_on_pause(qapp: QApplication, data_dir: Any, fake_c
 
 
 def test_deferred_while_busy_then_shown_when_available(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     ck = octx.checkins
     start(octx)
     set_attention(monkeypatch, octx, "busy")
@@ -459,6 +460,7 @@ def test_deferred_while_busy_then_shown_when_available(octx: AppContext, monkeyp
 
 @pytest.mark.parametrize("state", ["quiet", "away"])
 def test_deferred_while_quiet_or_away(octx: AppContext, monkeypatch: pytest.MonkeyPatch, state: str) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     start(octx)
     set_attention(monkeypatch, octx, state)
     advance(octx, BASE + 30)
@@ -466,6 +468,7 @@ def test_deferred_while_quiet_or_away(octx: AppContext, monkeypatch: pytest.Monk
 
 
 def test_stale_deferred_checkin_is_dropped_and_only_one_shows(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     ck = octx.checkins
     start(octx, minutes=120)
     set_attention(monkeypatch, octx, "busy")
@@ -481,6 +484,7 @@ def test_stale_deferred_checkin_is_dropped_and_only_one_shows(octx: AppContext, 
 
 
 def test_defer_retest_timer_fires_evaluate(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     ck = octx.checkins
     start(octx)
     set_attention(monkeypatch, octx, "busy")
@@ -492,6 +496,7 @@ def test_defer_retest_timer_fires_evaluate(octx: AppContext, monkeypatch: pytest
 
 
 def test_idle_suppresses_without_record(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     ck = octx.checkins
     start(octx)
     set_idle(monkeypatch, octx, 400.0)
@@ -505,6 +510,7 @@ def test_idle_suppresses_without_record(octx: AppContext, monkeypatch: pytest.Mo
 
 
 def test_going_idle_during_an_open_prompt_records_nothing(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     start(octx)
     set_idle(monkeypatch, octx, 250.0)
     run_to_prompt(octx)

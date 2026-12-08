@@ -180,7 +180,8 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   idle stretch. After 5+ idle minutes the AwayPanel offers to remove that time
   (`discard_focused`).
 - **Missed check-ins:** two misses in a row call `engine.pause(at=<time of the first miss>)`, a
-  retroactive pause clamped to the segment start.
+  retroactive pause clamped to the segment start (or to the start of the idle stretch, when
+  `AwayService` saw one begin earlier).
 - **Finishing:** less than 60 s focused → `abandoned` and the row is deleted ("Too short to save").
   Remaining ≤ 1 s → `completed`. Otherwise → `ended_early`. `abandon()` keeps the row (as
   `abandoned`) only if at least 60 s were focused.
@@ -206,11 +207,18 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
 ### Check-in timing
 
 `core/checkins.py` `CheckInPlanner` is pure. The next check-in is due when *focused* seconds
-reach `next_due`, never with less than 60 s left. The interval is the base (7 min by default),
+reach `next_due`, never with less than 60 s left. The interval is the base (7 min by default;
+`checkin_interval_seconds` = 30 / 60 / 120 overrides the minutes, and the planner never goes
+below 30 s),
 ×1.5 after 3 focused answers in a row and ×2 after 6 (with *adaptive* on). A drift or miss resets
 the streak. `CheckInService` evaluates it on every `engine.tick`, so paused time never counts.
-Due check-ins are deferred while attention is busy, quiet or away (re-tested every 15 s), stale
-ones are dropped without a record, and none fire while input has been idle for 5+ minutes. The
+An open prompt times out after `checkin_timeout_seconds`, capped at the interval. Due check-ins
+are deferred during quiet mode (re-tested every 15 s) and stale ones are dropped without a
+record. With `nudge_when_away` (the default) that is the only hold: they fire while you're
+idle, away or full screen, and go unanswered as *missed*. With it off they are also deferred
+while busy or away and none fire while input has been idle for 5+ minutes. While the session
+is paused *for* the user (missed check-ins, or away at the end of a block) a 1 s timer keeps
+asking "Back on <task>?" every interval of clock time; either answer resumes the session. The
 focus score is `focused / (focused + drifted)`. Misses are shown separately, and the score is
 `None` with no answers.
 
@@ -299,7 +307,9 @@ prefix are `FocusEngine` signals:
 `quiet_until`), the OS state (Windows `SHQueryUserNotificationState`: presentation or
 full-screen → `busy`, locked → `away`) and input idle into one state, with precedence
 `quiet > away > busy > available`. It polls every 15 s (every 2 s while busy). Check-ins, nudges,
-habit reminders, sound and the pill all consult it.
+habit reminders, sound and the pill all consult it. `holds_nudges(state, keep_when_away)` is
+the shared rule for check-ins, nudges and habit reminders: quiet always holds them, busy and
+away only when the user turned *Keep nudging when I'm away* (`nudge_when_away`) off.
 
 ## Strict mode
 

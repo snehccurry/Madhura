@@ -361,6 +361,7 @@ def test_attention_quiet_holds_everything_even_urgent(hshell: AppContext) -> Non
 
 
 def test_busy_attention_takes_an_open_panel_down_without_snoozing(hshell: AppContext, monkeypatch: pytest.MonkeyPatch, qtbot: Any) -> None:
+    hshell.settings.update(nudge_when_away=False)  # the opt-out: busy / away hold it back
     ctx = hshell
     svc = _svc(ctx)
     hid = add_habit(ctx, "Meds", time="09:58")

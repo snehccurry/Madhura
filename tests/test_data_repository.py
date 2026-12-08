@@ -415,7 +415,7 @@ def test_export_dict(repo: Repository) -> None:
     repo.kv_set("k", {"v": 1})
     data = repo.export_dict()
     json.dumps(data)  # JSON-ready
-    assert data["version"] == "2.1.0"
+    assert data["version"] == "2.2.0"
     assert data["schema_version"] == 1
     for table in ("sessions", "checkins", "tasks", "habits", "habit_logs", "captures", "day_notes"):
         assert len(data[table]) == 1, table
