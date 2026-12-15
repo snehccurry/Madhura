@@ -562,3 +562,32 @@ def test_panel_titles_are_balanced_without_a_one_word_widow(qapp) -> None:  # no
     label = ClampText(text, 15, 600, 2)
     assert label.lines(width) == balanced
     assert clamp_lines(text * 3, font, width, 2, balance=True)[-1].endswith("…")  # still elides
+
+
+def test_misses_while_typing_never_pause(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """Unanswered check-ins while the keyboard and mouse are in use are recorded but don't pause:
+    the user is at the computer, just busy (the "pauses for no reason" report)."""
+    ck = octx.checkins
+    paused: list[int] = []
+    ck.auto_paused.connect(lambda: paused.append(1))
+    monkeypatch.setattr(octx.attention, "input_idle_seconds", lambda: 3.0)  # typed 3 s ago
+    start(octx)
+    for _ in range(3):
+        run_to_prompt(octx, step=1)
+        advance(octx, 61, 1)
+    assert records(octx) == [("missed", None)] * 3
+    assert str(octx.engine.state) == "focus"
+    assert paused == []
+    assert ck.paused_by_misses is False
+
+
+def test_misses_while_idle_still_pause(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    ck = octx.checkins
+    monkeypatch.setattr(octx.attention, "input_idle_seconds", lambda: 10_000.0)
+    start(octx)
+    run_to_prompt(octx, step=1)
+    advance(octx, 61, 1)
+    run_to_prompt(octx, step=1)
+    advance(octx, 61, 1)
+    assert str(octx.engine.state) == "paused"
+    assert ck.paused_by_misses is True

@@ -4,6 +4,12 @@ All notable changes to Madhura are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.1] — 2026-12-15
+
+### Fixed
+
+- **Sessions no longer pause while you're working.** Two unanswered check-ins paused the session even when you were typing or using the mouse the whole time (with *Keep nudging when I'm away* on, the default, Madhura never checked). Now an unanswered check-in only counts towards pausing if there was no keyboard or mouse input since it appeared; it's still recorded as missed. Strict mode keeps pausing on a missed check-in.
+
 ## [2.2.0] — 2026-12-08
 
 Check-ins as often as every 30 seconds, and nudging that never stops while you're away.
@@ -151,6 +157,8 @@ The original Tkinter app for Windows, released in three builds:
 
 Data lived in TinyDB JSON files (`madhura_sessions.json`, `habits.json`) next to the app.
 
+[2.2.1]: https://github.com/snehccurry/Madhura/compare/v2.2.0...v2.2.1
+[2.2.0]: https://github.com/snehccurry/Madhura/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/snehccurry/Madhura/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/snehccurry/Madhura/compare/Madhura-3.29.2026...v2.0.0
 [1.x]: https://github.com/snehccurry/Madhura/releases/tag/Madhura-3.29.2026

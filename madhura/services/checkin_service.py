@@ -484,7 +484,22 @@ class CheckInService(QObject):
         self._record(p.session_id, "missed", None)
         self._planner.record("missed")
         self.answered.emit("missed")
+        if self._active_since(p.fired_epoch):
+            # Typed or moved the mouse while the prompt was up: at the computer and busy, not
+            # away. The miss stays in the history but never pauses the session (strict mode
+            # excepted, where an unanswered check-in is the point).
+            self._reset_misses()
+            return
         self._note_miss(p.session_id, p.fired_epoch)
+
+    def _active_since(self, fired_epoch: float) -> bool:
+        """True when there was keyboard/mouse input after *fired_epoch* (False if unknown)."""
+        if self._strict():
+            return False
+        idle = self._ctx.attention.input_idle_seconds()
+        if idle is None:
+            return False
+        return float(idle) < self._ctx.clock.time() - fired_epoch
 
     def _note_miss(self, session_id: int, fired_epoch: float) -> None:
         """Count a miss; the second in a row pauses the session at the first one's fire time
