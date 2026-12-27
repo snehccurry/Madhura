@@ -31,6 +31,7 @@ Decide what the next block of time is for, then let Madhura quietly help you sta
 - **Hours that go where you meant them to.** Name one thing, pick a length from 15 to 90 minutes (or 5 to 240), and Lock in.
 - **Gentle accountability.** About every 7 minutes a quiet check-in asks whether you're still on it, and coming back counts.
 - **A timer that stays out of your way.** The window shrinks to a small floating timer that never takes the keyboard.
+- **Days you can see ahead.** The Plan page links your goals day by day, with a time and a person when you need them.
 - **Days that don't drift.** Between blocks, Madhura nudges you to plan the next one: Gentle, Firm or Strict, or off.
 - **Small habits that stick.** Habits with cues and forgiving streaks.
 - **An honest picture of your focus.** Insights over 7 days, 30 days or 12 weeks, with CSV export. Your data stays on your computer.
@@ -86,7 +87,7 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 
 - **Plan one block.** Name the task, pick 15m · 25m · 45m · 1h · 90m or a custom length (5–240 min) and optionally a project. The caption previews the block, e.g. *"Ends at 11:50 · check-ins every 7 min"*. Task and project names autocomplete from your history.
 - **Lock in** with the button, <kbd>Enter</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. By default the window then hides to the mini timer; set *After Lock in* to *Stay open* if you prefer to keep it in view.
-- **Up next** is today's short plan. Check items off, start one with a click, reorder with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> or move it to tomorrow. Unfinished items from earlier days can be carried over in one click. When a block ends, the next item is already filled in.
+- **Up next** is today's short plan. Check items off, start one with a click, see the time and person of a planned goal, reorder with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> or move it to tomorrow. Unfinished items from earlier days can be carried over in one click. When a block ends, the next item is offered by name.
 - **Today** lists every block you've finished with its focus score. The header shows a goal ring for your daily goal (2 h by default) and your day streak.
 - **Parking lot.** A stray thought mid-session? Press <kbd>C</kbd>, type it, and get back to work. Later, turn it into a task or clear it.
 - **Not a focus block?** Start a labelled *Break*, *Lunch*, *Meeting* or *Admin* block (15–60 min) so that time is accounted for too.
@@ -96,6 +97,22 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 <p align="center">
 <img src="docs/screenshots/focus-active-dark.png" width="49%" alt="A running focus session: a 27:35 countdown ring of 45 minutes, the task title, project badge, end time, check-in tally and the Pause, +5 min and Finish buttons">
 <img src="docs/screenshots/session-complete-dark.png" width="49%" alt="The 'Session complete' summary: 45 of 45 minutes, a check-in timeline with 4 of 6 focused, a note, 'Mark done' and break choices">
+</p>
+
+### Plan
+
+<img src="docs/screenshots/plan-dark.png" width="900" alt="The Plan page: days as large nodes on one line, today's goals joined below each other, a finished goal filled in, the next goal marked with Start, and a goal with a time and a person">
+
+- **Your days as one chain.** Today comes first, then the days after it, each linked to the next. Inside a day every goal is linked to the one after it. Finish a goal and its node and link fill in, so you see the day move down the line.
+- **Add a goal anywhere.** At the end of a day, or with the **+** on the link between two goals. Type *"Call @Riya 15:00 30m"* and Madhura shows what it understood before you save, or fill in the fields yourself.
+- **Time and person.** Give a goal a time, a length, a project and somebody's name. Goals with a time stay in time order, the others stay where you put them, and overlapping times are pointed out. Choose a name to see everything planned with that person.
+- **Move things around.** Drag a goal within a day or to another day, use <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>, or pick a date. Deleting and moving to another day can be undone.
+- **Nothing gets lost.** Unfinished goals from earlier days hang above today as loose links. Pull them in when you want them.
+- **What if I don't?** Write down what happens if you skip a goal, in your own words. Madhura shows it with the goal and never writes it for you.
+- **Reminders.** When a goal's time comes, a small panel offers *Start*, *10 min later* or *Done*, on time or 5, 10 or 15 minutes early. It never interrupts a running timer. During a focus block it waits for the end, unless the goal is with somebody.
+
+<p align="center">
+<img src="docs/screenshots/goal-reminder-dark.png" width="428" alt="A goal reminder panel: 'Call about the demo' with Daniel, its time and length, and the buttons Start, 10 min later and Done">
 </p>
 
 ### Check-ins & the mini timer
@@ -109,7 +126,7 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 - **"Focusing back"** optionally asks what pulled you away: Phone, Social media, Messages, Email, Browsing, Daydreaming or Other. Insights later shows your most common pulls.
 - **Adaptive spacing.** After 3 focused answers in a row the next check-in comes 1.5× later, after 6 in a row 2× later. A drift or a miss resets it.
 - **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. Two misses in a row pause the session from the first one (*"Paused · were you away?"*), or from when you went idle if that was earlier. The asking doesn't stop there: while the session sits paused like that, *"Back on <task>?"* keeps coming every interval until you answer, and either answer resumes it.
-- **Never stops when you're away.** By default check-ins, nudges and habit reminders keep coming while you're idle, away from the computer or in a full-screen app (Settings → Accountability → *Keep nudging when I'm away*). Only *Quiet for 1 hour* (tray menu) holds them back. Turn the switch off and they wait while you present, run a full-screen app or are away, and at most one check-in is shown when you're back. No check-in comes in a session's last minute. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
+- **Never stops when you're away.** By default check-ins, nudges and reminders keep coming while you're idle, away from the computer or in a full-screen app (Settings → Accountability → *Keep nudging when I'm away*). Only *Quiet for 1 hour* (tray menu) holds them back. Turn the switch off and they wait while you present, run a full-screen app or are away, and at most one check-in is shown when you're back. No check-in comes in a session's last minute. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
 - **The mini timer** floats above your windows and shows the minutes left. Hover to expand it (time, task, pause and open), drag it anywhere (it snaps to screen edges and remembers its spot per monitor), double-click to open Madhura, right-click for a menu. It appears when the main window is hidden; set it to *Always* or *Never* in Settings.
 
 <p align="center">
@@ -205,7 +222,7 @@ want to be held to (start = end means all day).
 - **Dark, light or follow the system**, with five accent colors (Indigo, Teal, Rose, Amber, Violet) and 24- or 12-hour time.
 - **Reduce motion** turns animations off. On first run it follows Windows' animation setting.
 - **Keyboard first.** Every action has a shortcut (press <kbd>?</kbd>), focus rings show only for keyboard use, and icon buttons and charts have accessible names and descriptions.
-- **One soft chime** with volume and per-event switches (check-ins, session complete, break over, habit reminders, nudges). It stays silent while you present and in quiet mode.
+- **One soft chime** with volume and per-event switches (check-ins, session complete, break over, habit and goal reminders, nudges). It stays silent while you present and in quiet mode.
 - **Your day can end late.** With *Day starts at* 04:00 (the default), a session at 01:30 still counts toward the previous day.
 - **System tray.** The icon shows the session's progress, and the menu has Start focus…, Pause, +5 min, Finish, show or hide the mini timer, *Quiet for 1 hour*, *Snooze nudges 30 min* and *Wrap up the day…*. Closing the window keeps Madhura running in the tray, and it can start at login (Windows, macOS and Linux).
 
@@ -219,7 +236,7 @@ want to be held to (start = end means all day).
 1. **Morning.** Madhura starts with your computer, quietly in the tray. The first nudge offers the block you planned last night: *"Good morning — your first block: Write the release announcement"*. One click and you're in.
 2. **Lock in.** The window steps aside and the mini timer counts down in the corner.
 3. **Stay with it.** Every 7 minutes or so, *Still on it?* → **Focused**. Caught yourself on your phone? **Focusing back**, and you're back. Stray thoughts go to the parking lot.
-4. **The block ends.** A soft chime and a short summary, then a 5-minute break. When the break is over, the next Up next task is already filled in.
+4. **The block ends.** A soft chime and a short summary, then a 5-minute break. When the break is over, the next goal in your chain is already filled in.
 5. **Between blocks.** If you haven't planned the next block after 5 minutes, Madhura asks *What's next?*
 6. **Habits fit around your blocks.** Reminders wait until the current block ends, and *Work deeply on your main project* checks itself off after an hour of focus.
 7. **Evening.** *Wrap up your day?* Move leftovers to tomorrow, note one thing that went well, set tomorrow's first block, then **Shutdown complete**.
@@ -325,9 +342,9 @@ On macOS, <kbd>Ctrl</kbd> is <kbd>⌘</kbd>. Press <kbd>?</kbd> in Madhura for t
 
 | Where | Keys | Action |
 | --- | --- | --- |
-| Anywhere | <kbd>Ctrl</kbd>+<kbd>1</kbd> · <kbd>2</kbd> · <kbd>3</kbd> | Focus · Habits · Insights |
-| Anywhere | <kbd>Ctrl</kbd>+<kbd>,</kbd> (or <kbd>Ctrl</kbd>+<kbd>4</kbd>) | Settings |
-| Anywhere | <kbd>Ctrl</kbd>+<kbd>N</kbd> | New task (focuses the plan field) · on Habits: new habit |
+| Anywhere | <kbd>Ctrl</kbd>+<kbd>1</kbd> · <kbd>2</kbd> · <kbd>3</kbd> · <kbd>4</kbd> | Focus · Plan · Habits · Insights |
+| Anywhere | <kbd>Ctrl</kbd>+<kbd>,</kbd> (or <kbd>Ctrl</kbd>+<kbd>5</kbd>) | Settings |
+| Anywhere | <kbd>Ctrl</kbd>+<kbd>N</kbd> | New task (focuses the plan field) · on Plan: new goal · on Habits: new habit |
 | Anywhere | <kbd>Ctrl</kbd>+<kbd>H</kbd> | Hide to the mini timer (during a session) |
 | Anywhere | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo, while an undo toast is showing |
 | Anywhere | <kbd>?</kbd> or <kbd>Ctrl</kbd>+<kbd>/</kbd> | Keyboard shortcuts |
@@ -340,6 +357,9 @@ On macOS, <kbd>Ctrl</kbd> is <kbd>⌘</kbd>. Press <kbd>?</kbd> in Madhura for t
 | Focus | <kbd>F</kbd> · <kbd>B</kbd> | Answer a check-in: Focused · Focusing back |
 | Up next | <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Space</kbd> · <kbd>Enter</kbd> | Select · mark done · start it |
 | Up next | <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> · <kbd>F2</kbd> · <kbd>Del</kbd> | Reorder · edit · delete (with undo) |
+| Plan | <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>PgUp</kbd> <kbd>PgDn</kbd> · <kbd>Home</kbd> | Select a goal or day · previous or next day · today |
+| Plan | <kbd>Space</kbd> · <kbd>S</kbd> · <kbd>Enter</kbd> · <kbd>A</kbd> | Mark done · start focus on it · edit · add a goal below |
+| Plan | <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Del</kbd> | Move along the chain, also to another day · delete (with undo) |
 | Habits | <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Space</kbd> · <kbd>S</kbd> | Select · mark done · skip today |
 | Habits | <kbd>E</kbd> · <kbd>Del</kbd> | Edit · delete |
 | Insights | <kbd>Del</kbd> | Delete the selected recent session (with undo) |
@@ -440,7 +460,7 @@ Madhura/
 │   ├── platform/            OS integration: idle, presentation, launch at login
 │   ├── ui/                  design system, main window, sidebar, tray
 │   │   ├── widgets/         UI kit: buttons, inputs, sheets, panels, charts
-│   │   ├── pages/           Focus, Habits, Insights and Settings
+│   │   ├── pages/           Focus, Plan, Habits, Insights and Settings
 │   │   └── overlays/        mini timer, panels, session summary, wrap-up
 │   └── assets/              app icon and the notification chime
 ├── tests/                   pytest + pytest-qt suite, end-to-end flows

@@ -126,6 +126,8 @@ README_SHOTS: tuple[tuple[str, str, str], ...] = (
     ("pill_states", "dark", "pill-states-dark.png"),
     ("session_complete", "dark", "session-complete-dark.png"),
     ("nudge_popup", "dark", "nudge-dark.png"),
+    ("plan", "dark", "plan-dark.png"),
+    ("goal_reminder", "dark", "goal-reminder-dark.png"),
     ("habits", "dark", "habits-dark.png"),
     ("habit_reminder", "dark", "habit-reminder-dark.png"),
     ("insights_30d", "dark", "insights-30d-dark.png"),
