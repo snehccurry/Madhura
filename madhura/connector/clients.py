@@ -2,8 +2,8 @@
 
 Each app keeps a list of MCP servers in a file of its own. Connecting adds one entry named
 "madhura" and leaves everything else in that file as it was. The version from before Madhura was
-ever added stays next to it as ``<name>.before-madhura``. A file we can't read safely is never
-rewritten.
+ever added stays next to it as ``<name>.before-madhura``, unless it held nothing of the user's. A file
+we can't read safely is never rewritten.
 """
 
 from __future__ import annotations
@@ -90,14 +90,28 @@ def _create(path: Path, data: bytes, mode: int) -> None:
         os.chmod(path, mode)
 
 
+def _has_theirs(raw: bytes | None) -> bool:
+    """True when settings (JSON or TOML) hold anything besides our entry."""
+    text = (raw or b"").decode("utf-8-sig", "replace")
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return bool(_without_ours(text).strip())  # TOML, or nothing at all
+    if not isinstance(data, dict):
+        return True
+    servers = data.pop("mcpServers", {})
+    return bool(data) or not isinstance(servers, dict) or bool(servers.keys() - {SERVER_KEY})
+
+
 def _keep_copy(path: Path, previous: bytes, mode: int, *, had_ours: bool) -> None:
-    """Keep the user's version from before the change. The first copy is never overwritten, and a
-    version that already has our entry never replaces one that doesn't."""
+    """Keep the user's version from before the change, if there is anything of theirs in it. The
+    first copy is never overwritten, and a version that already has our entry never replaces one
+    that doesn't."""
     first = path.with_name(path.name + _BACKUP_SUFFIX)
     kept = _read_bytes(first)
-    if not previous.strip() or previous == kept:
+    if not _has_theirs(previous) or previous == kept:
         return
-    if not (kept or b"").strip():
+    if not _has_theirs(kept):
         _create(first, previous, mode)
     elif not had_ours:
         _create(path.with_name(path.name + _LATEST_SUFFIX), previous, mode)
@@ -133,11 +147,15 @@ def _read_bytes(path: Path) -> bytes | None:
 
 
 def _refuse_emptied(path: Path, raw: bytes | None) -> None:
-    """An empty file next to a copy with content means something went wrong with it: say so."""
+    """An empty file next to a copy of the user's settings means something went wrong with it: say
+    so, and name the newest copy."""
     if raw is None or raw.strip():
         return
-    copy = path.resolve().with_name(path.resolve().name + _BACKUP_SUFFIX)
-    if (_read_bytes(copy) or b"").strip():
+    real = path.resolve()
+    copies = [real.with_name(real.name + suffix) for suffix in (_LATEST_SUFFIX, _BACKUP_SUFFIX)]
+    copies = [c for c in copies if _has_theirs(_read_bytes(c))]
+    if copies:
+        copy = max(copies, key=lambda c: c.stat().st_mtime)
         raise ClientError(f"{path.name} is empty now. Your earlier settings are next to it, in {copy.name}. Put them back first.")
 
 
