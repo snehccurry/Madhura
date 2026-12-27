@@ -252,8 +252,9 @@ class FocusPage(QWidget):
         self._refresh_active_banners()
 
     def _on_gap_skipped(self, seconds: int) -> None:
-        """The computer slept (or Madhura wasn't running) and the session carried on."""
-        self._skipped_seconds = int(seconds)
+        """The computer slept (or Madhura wasn't running) and the session carried on. Several such
+        gaps add up until the user has read about them."""
+        self._skipped_seconds = (self._skipped_seconds or 0) + int(seconds)
         self._refresh_active_banners()
 
     def _on_away_dismissed(self) -> None:
@@ -271,11 +272,15 @@ class FocusPage(QWidget):
         if self._away_seconds is not None and paused:
             focused = float(engine.focused_seconds)
             finish = f"Finish (save {int(focused // 60)} min)" if focused >= 60 else "Finish"
-            self.away_banner.set_text(f"You were away {fmt_duration(self._away_seconds)}")
+            self.away_banner.set_text(
+                "This session was running when the backup was made."
+                if engine.from_backup
+                else f"You were away {fmt_duration(self._away_seconds)}"
+            )
             self.away_banner.set_actions([("Resume", self._resume), (finish, self._finish), ("Abandon", self.confirm_abandon)])
             self.away_banner.show()
-        elif self._skipped_seconds is not None and str(engine.state) == "focus":
-            gap = fmt_duration(max(60, self._skipped_seconds))
+        elif (self._skipped_seconds or 0) >= 60 and str(engine.state) == "focus":
+            gap = fmt_duration(self._skipped_seconds or 0)
             self.away_banner.set_text(f"Your session carried on. The {gap} your computer was asleep or Madhura was closed isn't counted.")
             self.away_banner.set_actions([])
             self.away_banner.show()

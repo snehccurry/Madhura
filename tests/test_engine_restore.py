@@ -83,6 +83,25 @@ def test_restore_short_gap_resumes_focus_and_counts_gap(engine, fresh, repo, fak
     assert repo.kv_get("engine_snapshot")["last_alive"] == pytest.approx(fake_clock.time())
 
 
+def test_restore_after_a_clean_stop_never_counts_the_gap(engine, fresh, repo, fake_clock) -> None:
+    crash_during_focus(engine, fake_clock)
+    engine.checkpoint(clean=True)
+    fake_clock.advance(60)
+    restored = fresh()
+    rec = Recorder(restored)
+    restored.restore()
+    assert restored.focused_seconds == pytest.approx(600) and restored.paused_seconds == pytest.approx(60)
+    assert rec.without_ticks() == [("state", "focus"), ("gap", 60)]
+    # Logging off was cancelled: Madhura runs on, and a crash later is a crash.
+    restored.checkpoint(clean=True)
+    run(restored, fake_clock, 45)
+    restored.stop_timer()
+    fake_clock.advance(20)
+    again = fresh()
+    again.restore()
+    assert again.focused_seconds == pytest.approx(665)
+
+
 def test_restore_long_gap_pauses_with_away(engine, fresh, repo, settings_store, fake_clock) -> None:
     settings_store.update(auto_pause=True)
     sid = crash_during_focus(engine, fake_clock)
@@ -264,6 +283,37 @@ def test_restore_twice_is_ignored(engine, fresh, fake_clock) -> None:
     rec = Recorder(restored)
     restored.restore()
     assert rec.events == []
+
+
+def test_a_new_day_that_cannot_be_saved_changes_nothing(engine, fresh, repo, fake_clock, monkeypatch) -> None:
+    import sqlite3
+
+    sid = crash_during_focus(engine, fake_clock)
+    fake_clock.advance(20 * 3600)
+
+    def full(*_a: Any, **_k: Any) -> int:
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(repo, "create_session", full)
+    restored = fresh()
+    rec = Recorder(restored)
+    restored.restore()
+    assert restored.state is EngineState.FOCUS and restored.session_id == sid and restored.planned_seconds == 1500
+    assert restored.focused_seconds == pytest.approx(600) and restored.paused_seconds == pytest.approx(20 * 3600)
+    assert rec.without_ticks() == [("state", "focus"), ("gap", 20 * 3600)]
+    assert repo.get_session(sid).outcome is Outcome.ACTIVE
+
+
+def test_a_few_seconds_of_the_day_before_are_not_kept(engine, fresh, repo, fake_clock) -> None:
+    sid = crash_during_focus(engine, fake_clock, run_for=30)
+    fake_clock.advance(20 * 3600)
+    restored = fresh()
+    restored.restore()
+    assert repo.get_session(sid) is None and [s.id for s in repo.active_sessions()] == [restored.session_id]
+    assert restored.remaining_seconds == 1470 and restored.started_at == datetime(2026, 10, 15, 6, 0, 30)
+    again = fresh()  # what was saved is complete: a kill right after loses nothing
+    again.restore()
+    assert again.session_id == restored.session_id and again.remaining_seconds == 1470
 
 
 def test_a_session_from_a_restored_backup_waits_paused(engine, fresh, repo, fake_clock) -> None:

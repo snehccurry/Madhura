@@ -911,6 +911,122 @@ def test_quit_mid_session_carries_on_at_the_next_launch(journey: Journey) -> Non
     j.assert_clean()
 
 
+def _focused_minutes(ctx: AppContext, days_ago: int = 0) -> list[int]:
+    start, end = ctx.day_bounds(ctx.today() - timedelta(days=days_ago))
+    return [round(s.focused_seconds / 60) for s in ctx.repo.sessions_between(start, end)]
+
+
+@pytest.mark.parametrize("how", ["quit", "sleep", "pause"])
+def test_what_is_done_the_next_morning_counts_for_that_day(journey: Journey, how: str) -> None:
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    ctx = j.boot()
+    reading = ctx.repo.add_habit("Read", focus_minutes=10)
+    ctx.repo.add_task("Write report", 60, fear="They leave")
+    j.advance(8 * 3600, 60)  # 18:00
+    evening = _lock_in(j, "Write report", 60)
+    j.active.checkin_strip.reload_counts()
+    j.advance(10 * 60, 30)
+    if how == "quit":
+        j.window.quit_app()
+        ctx = j.restart(after_seconds=15 * 3600, show=False)
+    else:
+        if how == "pause":
+            j.focus_page.setFocus()
+            j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+        j.clock.advance(15 * 3600)
+        ctx.engine.poll()
+        if how == "pause":
+            assert str(ctx.engine.state) == "paused" and ctx.engine.session_id == evening
+            j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+        j.process()
+    engine = ctx.engine  # 09:10 the next morning: the block goes on where it was
+    assert str(engine.state) == "focus" and engine.task == "Write report" and engine.remaining_whole_seconds == 50 * 60
+    assert engine.fear == "They leave" and engine.session_id != evening
+    old = ctx.repo.get_session(evening)
+    assert str(old.outcome) == "ended_early" and old.focused_seconds == 600 and old.paused_seconds == 0
+    assert old.ended_at == MORNING + timedelta(hours=8, minutes=10)
+    assert not j.toasts() and j.sheet() is None  # nothing has ended for the user
+    if how != "pause":
+        assert j.focus_page.away_banner.text().startswith("Your session carried on. The 15h")
+    yesterday = ctx.today() - timedelta(days=1)
+    assert [lg.habit_id for lg in ctx.repo.habit_logs_for_date(yesterday)] == [reading]  # 10 min were done then
+    j.advance(50 * 60 + 1, 30)
+    assert str(engine.state) == "idle"
+    assert _focused_minutes(ctx) == [50] and _focused_minutes(ctx, 1) == [10]
+    assert ctx.repo.active_sessions() == []
+    j.assert_clean()
+
+
+def test_quitting_for_a_moment_is_not_counted_either(journey: Journey) -> None:
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    j.boot()
+    _lock_in(j, "Write report", 60)
+    j.advance(10 * 60, 30)
+    for gap, banner in ((20, False), (110, True)):
+        j.window.quit_app()
+        ctx = j.restart(after_seconds=gap)
+        assert str(ctx.engine.state) == "focus" and ctx.engine.focused_seconds == pytest.approx(600, abs=1)
+        assert j.focus_page.away_banner_visible() is banner
+    assert "The 1m " in j.focus_page.away_banner.text()
+    j.assert_clean()
+
+
+@pytest.mark.parametrize("age", [20, 5 * 86400])
+def test_a_session_from_a_backup_says_so(journey: Journey, age: int) -> None:
+    from madhura.data import backup
+
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    ctx = j.boot()
+    _lock_in(j, "Write report", 60)
+    j.advance(10 * 60, 30)
+    ctx.engine.checkpoint()
+    copy = backup.backup_now(ctx.repo.conn, j.data_dir / "backups", "mine")
+    j.dispose()
+    backup.stage_restore(copy, j.data_dir / "madhura.db")
+    j.clock.advance(age)
+    ctx = j.boot()
+    page = j.focus_page
+    assert str(ctx.engine.state) == "paused" and page.away_banner_visible()
+    assert page.away_banner.text() == "This session was running when the backup was made."
+    labels = [b.text() for b in page.away_banner.action_buttons()]
+    assert labels == ["Resume", "Finish (save 10 min)", "Abandon"]
+    j.click(page.away_banner.action_buttons()[0])
+    assert str(ctx.engine.state) == "focus" and not page.away_banner_visible()
+    j.advance(50 * 60 + 1, 30)
+    assert sum(_focused_minutes(ctx)) == (60 if age < 3600 else 50)  # today's work counts for today
+    # From here on it is a session like any other.
+    j.window.close_sheet()
+    ctx.settings.update(auto_pause=True)
+    ctx.engine.start("Next", 25)
+    j.advance(120)
+    j.clock.advance(3 * 3600)
+    ctx.engine.poll()
+    assert page.away_banner.text() == "You were away 3h"
+    j.assert_clean()
+
+
+def test_several_sleeps_are_added_up_in_the_banner(journey: Journey) -> None:
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    ctx = j.boot()
+    _lock_in(j, "Write report", 60)
+    j.advance(10 * 60, 30)
+    banner = j.focus_page.away_banner
+    for seconds, said in ((4 * 3600, "4h"), (3 * 3600, "7h"), (100, "7h 1m")):
+        j.clock.advance(seconds)
+        ctx.engine.poll()
+        j.advance(5, 1)
+        assert f"The {said} your computer was asleep" in banner.text()
+    banner.dismiss()
+    j.clock.advance(1800)
+    ctx.engine.poll()
+    assert "The 30m your computer" in banner.text()  # only what the user hasn't read yet
+    j.assert_clean()
+
+
 def test_quit_mid_session_with_pausing_on_restores_paused(journey: Journey) -> None:
     j = journey
     j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False, auto_pause=True)

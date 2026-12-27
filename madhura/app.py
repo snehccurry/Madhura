@@ -343,6 +343,7 @@ def start_services(ctx: AppContext) -> None:
     engine.session_started.connect(lambda _sid: events.data_changed.emit("sessions"))
     engine.session_finished.connect(lambda *_args: events.data_changed.emit("sessions"))
     engine.session_extended.connect(lambda _secs: events.data_changed.emit("sessions"))
+    engine.session_split.connect(lambda _sid: events.data_changed.emit("sessions"))
 
     watcher = DayWatcher(ctx)
     ctx.day_watcher = watcher
@@ -410,7 +411,7 @@ def flush_data(ctx: AppContext) -> None:
     ctx.settings.flush()
     if not ctx.repo.closed:
         try:
-            ctx.engine.checkpoint()
+            ctx.engine.checkpoint(clean=True)
         except sqlite3.Error:
             log.exception("Engine checkpoint failed")
 

@@ -188,11 +188,17 @@ class AwayService(QObject):
 
     def _on_gap_skipped(self, seconds: int) -> None:
         """The engine left a sleep out of the session. A stretch it fell into goes on: once the user
-        is back, only the time away before and after the sleep is offered."""
+        is back, only the time away before and after the sleep is offered. When the session went on in
+        a row of its own (a new day), the time before the sleep belongs to the old one."""
         self._skipped_until = self._ctx.clock.time()
         self._away_pause_sid = None
         if self._idle_start is not None:
             self._slept += float(seconds)
+            sid, now_sid = self._sid, self._ctx.engine.session_id
+            if sid is not None and sid != now_sid:
+                self._on_session_finished(sid, "ended_early", True)
+                self._sid = now_sid
+                self._close_stretch()
 
     def _offer(self, seconds: float, sid: int | None) -> None:
         from madhura.ui.overlays.away_panel import AwayPanel
