@@ -172,8 +172,9 @@ class CheckInService(QObject):
             # "Back on <task>?" answered while the session sat paused for the user: back to work.
             engine.resume()
             self.reanchor()
-            if engine.session_id != sid or not engine.is_active:
+            if not engine.owns_row(sid):
                 return
+            sid = engine.session_id  # after a night the session goes on in a row of today
         self._record(sid, response, reason or None)
         self._planner.record(response)
         if response != "missed":
@@ -311,7 +312,10 @@ class CheckInService(QObject):
             self._planner.fired(focused)
             self._set_deferred(False)
             return
-        if holds_nudges(ctx.attention.state(), keep):
+        held = holds_nudges(ctx.attention.state(), keep)
+        if self._prompt is not None or str(engine.state) != "focus":
+            return  # asking for the state ended quiet mode, and that brought this check-in up already
+        if held:
             # Drop deferred check-ins overtaken by the next due time (no record).
             interval = self._planner.current_interval
             while focused >= self._planner.next_due + interval:
