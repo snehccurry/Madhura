@@ -1206,6 +1206,40 @@ def test_the_firm_banner_follows_the_goals(focus: AppContext) -> None:  # noqa: 
     assert focus.engine.planned_task_id == gym
 
 
+def test_the_firm_banner_keeps_the_keyboard_focus(focus: AppContext) -> None:  # noqa: F811
+    focus.settings.update(nudge_mode="firm")
+    focus.repo.add_task("Invoice", 25, plan_date=TODAY)
+    view = _idle(focus)
+    view.set_nudge_banner(True)
+    for index in range(3):
+        button = view.nudge_banner.action_buttons()[index]
+        button.setFocus(Qt.FocusReason.TabFocusReason)
+        focus.repo.place_task(focus.repo.add_task(f"Urgent {index}", 15, plan_date=TODAY), TODAY, 0)  # by an AI app
+        focus.events.data_changed.emit("tasks")
+        pump()
+        assert view.nudge_banner.action_buttons()[0].text() == f"Start ‘Urgent {index}’ · 15m"
+        assert QApplication.focusWidget() is view.nudge_banner.action_buttons()[index]
+    view.nudge_banner.action_buttons()[0].setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    assert focus.engine.task == "Urgent 2"
+
+
+def test_the_words_field_of_a_row_only_saves_what_was_typed(focus: AppContext) -> None:  # noqa: F811
+    task = focus.repo.add_task("Report", 25, plan_date=TODAY, fear="Old")
+    focus.events.data_changed.emit("tasks")
+    up = _up(focus)
+    for typed, saved in (("", "New words"), ("My words", "My words"), (" ", None)):
+        up.edit_fear(task)
+        assert up.fear_editor().text() == (focus.repo.get_task(task).fear or "")
+        focus.repo.update_task(task, fear="New words")  # told to an AI app meanwhile
+        focus.events.data_changed.emit("tasks")
+        if typed:
+            up.fear_editor().line_edit.selectAll()
+            QTest.keyClicks(up.fear_editor().line_edit, typed)
+        key(up.fear_editor().line_edit, Qt.Key.Key_Return)
+        assert focus.repo.get_task(task).fear == saved
+
+
 def test_removed_words_do_not_come_back(focus: AppContext) -> None:  # noqa: F811
     task = focus.repo.add_task("Report", 25)
     focus.repo.update_task(task, fear="They leave")

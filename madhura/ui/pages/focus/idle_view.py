@@ -628,6 +628,7 @@ class PlanCard(Card):
             self.task_field.set_text("")
             self.project_field.set_text("")
             self._set_fear(None)
+            self._prefill_minutes, self._prefill_project = self.minutes(), ""
             return
         self._planned_task_id = task.id
         self._prefill_title = task.title
@@ -1429,6 +1430,7 @@ class UpNextCard(Card):
         field.set_max_length(FEAR_MAX)
         field.line_edit.setAccessibleName("What if I don't?")
         field.set_text(task.fear or "")
+        opened = field.text()
         lay.addWidget(field)
         note = Caption("Shown with every check-in and nudge about this task.", content)
         lay.addWidget(note)
@@ -1441,8 +1443,11 @@ class UpNextCard(Card):
         pop = Popover(row, content, align="right", anchor_rect=row.more_button.geometry())
 
         def commit() -> None:
-            self._ctx.repo.update_task(task_id, fear=field.text())
+            text = field.text()
             pop.dismiss()
+            if text == opened:
+                return  # nothing typed: words saved meanwhile (by an AI app, say) stay
+            self._ctx.repo.update_task(task_id, fear=text)
             self._changed()
             self.refresh()
 
