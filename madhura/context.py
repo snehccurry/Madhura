@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from madhura.services.away_service import AwayService
     from madhura.services.checkin_service import CheckInService
     from madhura.services.engine import FocusEngine
+    from madhura.services.goal_reminders import GoalReminderService
     from madhura.services.habit_reminders import HabitReminderService
     from madhura.services.notifier import Notifier
     from madhura.services.nudge_service import NudgeService
@@ -170,6 +171,7 @@ class AppContext:
     #: Rest log and strict mode's rest budget (``services.rest_service``).
     rest: RestService | None = None
     habit_reminders: HabitReminderService | None = None
+    goal_reminders: GoalReminderService | None = None
     pill: PillController | None = None
     away: AwayService | None = None
     #: The system tray wrapper (``ui.tray.Tray``) when one was created (extension).

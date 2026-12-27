@@ -320,6 +320,12 @@ def _habit_reminders(ctx: AppContext) -> object:
     return HabitReminderService(ctx)
 
 
+def _goal_reminders(ctx: AppContext) -> object:
+    from madhura.services.goal_reminders import GoalReminderService
+
+    return GoalReminderService(ctx)
+
+
 def start_services(ctx: AppContext) -> None:
     """Create the feature services, connect app-level signals, then ``engine.restore()`` (last)."""
     _construct(ctx, "pill", _pill)
@@ -328,6 +334,7 @@ def start_services(ctx: AppContext) -> None:
     _construct(ctx, "nudges", _nudges)
     _construct(ctx, "away", _away)
     _construct(ctx, "habit_reminders", _habit_reminders)
+    _construct(ctx, "goal_reminders", _goal_reminders)
 
     events = ctx.events
     engine = ctx.engine

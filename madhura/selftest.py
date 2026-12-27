@@ -158,7 +158,7 @@ MODULES: tuple[str, ...] = (
 ASSETS: tuple[str, ...] = ("icon.png", "icon.ico", "sounds/chime.wav")
 
 #: The feature services ``app.start_services`` puts on the context.
-_SERVICES = ("pill", "checkins", "rest", "nudges", "away", "habit_reminders")
+_SERVICES = ("pill", "checkins", "rest", "nudges", "away", "habit_reminders", "goal_reminders")
 
 
 class _Report:

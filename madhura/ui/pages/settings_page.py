@@ -31,6 +31,7 @@ from madhura.core.models import FEAR_MAX, clean_fear
 from madhura.data.settings import (
     CHECKIN_FAST_INTERVALS,
     CHECKIN_INTERVALS,
+    GOAL_REMINDER_LEADS,
     checkin_interval_seconds,
     interval_label,
 )
@@ -96,7 +97,7 @@ _SOUND_ROWS = (
     ("sound_checkin", "Check-ins", None),
     ("sound_complete", "Session complete", None),
     ("sound_break_over", "Break over", None),
-    ("sound_habit", "Habit reminders", None),
+    ("sound_habit", "Habit and goal reminders", None),
     ("sound_nudge", "Nudges", "Gentle and firm nudges stay silent unless this is on. Strict ones always sound."),
 )
 _KEYBOARD_TEST_DELAY_MS = 450
@@ -425,6 +426,14 @@ class SettingsPage(PageScroll):
             "nudge_when_away",
             "Keep nudging when I'm away",
             "Nudges, habit reminders and check-ins keep coming while you're idle, away or full screen. Quiet mode still pauses them.",
+        )
+        self._toggle(g, "goal_reminders", "Remind me about planned goals", "When a goal with a time in your plan is due.")
+        self._select(
+            g,
+            "goal_reminder_lead",
+            "Remind me",
+            None,
+            [(m, f"{m} min before" if m else "When it's time") for m in GOAL_REMINDER_LEADS],
         )
         self.fear_field = TextField("In your own words", icon="flame", height=36)
         self.fear_field.setFixedWidth(260)
@@ -863,7 +872,7 @@ class SettingsPage(PageScroll):
             log.exception("Reset failed")
             self._toast("Couldn't reset your data.", "error")
             return False
-        for service, method in ((ctx.habit_reminders, "reset"), (ctx.nudges, "resume")):
+        for service, method in ((ctx.habit_reminders, "reset"), (ctx.goal_reminders, "reset"), (ctx.nudges, "resume")):
             fn = getattr(service, method, None)
             if callable(fn):
                 try:
@@ -923,6 +932,7 @@ class SettingsPage(PageScroll):
         breaks = bool(self._get("breaks_enabled"))
         for key in ("break_minutes", "auto_start_break"):
             self.rows[key].setEnabled(breaks)
+        self.rows["goal_reminder_lead"].setEnabled(bool(self._get("goal_reminders")))
         mode = self._get("nudge_mode")
         self.rows["nudge_idle_minutes"].setEnabled(mode != "off")
         for key in ("rest_budget_minutes", "rest_max_minutes"):
@@ -943,7 +953,7 @@ class SettingsPage(PageScroll):
             sync()
         if key == "time_format":
             self._on_time_format()
-        if key in ("checkin_enabled", "breaks_enabled", "nudge_mode", "work_start", "work_end"):
+        if key in ("checkin_enabled", "breaks_enabled", "goal_reminders", "nudge_mode", "work_start", "work_end"):
             self._update_dependents()
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802

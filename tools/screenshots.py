@@ -102,6 +102,8 @@ SHOTS: tuple[str, ...] = (
     "nudge_popup",
     "habit_reminder",
     "habit_reminders",
+    "goal_reminder",
+    "goal_reminders",
     "strict_nudge",
     "onboarding_1",
     "onboarding_2",
@@ -495,6 +497,8 @@ class Shooter:
         """Wall-clock timers must not change what is on screen between runs."""
         if ctx.habit_reminders is not None:
             ctx.habit_reminders.stop()
+        if ctx.goal_reminders is not None:
+            ctx.goal_reminders.stop()
         if ctx.day_watcher is not None:
             ctx.day_watcher.stop()
         ctx.attention.stop()
@@ -804,6 +808,39 @@ class Shooter:
         ctx.habit_reminders.check()
         self.pump(8)
         self.compose_panels([ctx.habit_reminders.popup], "habit_reminders")
+        for habit_id in list(ctx.habit_reminders.shown_ids()):
+            ctx.habit_reminders.mark(habit_id, "done")
+        ctx.habit_reminders.check()
+        self.pump(4)
+        self.goal_reminders()
+
+    def goal_reminders(self) -> None:
+        """A planned goal whose time has come: one with a person, then several."""
+        if not (self.wanted("goal_reminder") or self.wanted("goal_reminders")):
+            return
+        ctx = self.ctx
+        ctx.goal_reminders.check()
+        due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
+        call = next(g for g in ctx.repo.tasks_for_date(ctx.today()) if g.person)
+        ctx.repo.update_task(call.id, at=due, fear="They book someone else")
+        ctx.goal_reminders.check()
+        self.clock.advance(90)
+        ctx.goal_reminders.check()
+        self.pump(8)
+        popup = ctx.goal_reminders.popup
+        assert popup is not None and popup.isVisible(), "no goal reminder"
+        self.compose_panels([popup], "goal_reminder")
+
+        due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
+        ctx.repo.add_task("Send the agenda for the offsite to everyone", 15, None, plan_date=ctx.today(), person="Leo", at=due)
+        ctx.repo.add_task("Back up the laptop", 20, None, plan_date=ctx.today(), at=due, fear="I lose a week of work again")
+        ctx.goal_reminders.check()
+        self.clock.advance(90)
+        ctx.goal_reminders.check()
+        self.pump(8)
+        self.compose_panels([popup], "goal_reminders")
+        ctx.goal_reminders.reset()
+        self.pump(4)
 
     def _freeze_countdown(self, countdown: Any, bar: Any, fraction: float = 0.8) -> None:
         """Wall-clock countdown bars (reason step, away panel): stop them at a fixed point."""
