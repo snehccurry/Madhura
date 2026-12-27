@@ -10,10 +10,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from enum import Enum
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
 from madhura import __version__
+from madhura.core import chain
 from madhura.core.clock import Clock, SystemClock
 from madhura.core.days import logical_date
 from madhura.core.models import (
@@ -104,7 +106,8 @@ class Repository:
     ``Repository(path)`` opens/verifies/migrates the database file (corrupt files are quarantined
     and ``kv['recovered_from']`` is set; a locked or unreachable file raises
     :class:`~madhura.data.db.DatabaseUnavailable`); ``Repository(":memory:")`` and ``Repository(conn)``
-    are also accepted. *today_fn* supplies the logical date when ``add_task`` gets no plan_date.
+    are also accepted. *today_fn* supplies the logical date when ``add_task`` gets no plan_date, and
+    ``day_start_fn`` the hour the day starts, which decides the order of goals with a time.
     """
 
     def __init__(
@@ -115,6 +118,7 @@ class Repository:
     ) -> None:
         self.clock: Clock = clock or SystemClock()
         self.today_fn = today_fn
+        self.day_start_fn: Callable[[], int] | None = None
         self.recovered_from: Path | None = None
         self.path: Path | None = None
         self._tx_depth = 0
@@ -497,7 +501,18 @@ class Repository:
             counts[row["response"]] = int(row["n"])
         return counts
 
-    # ================================================================== tasks (Up next)
+    # ================================================================== tasks (Up next, Plan)
+
+    def _day_start(self) -> int:
+        return int(self.day_start_fn()) if self.day_start_fn is not None else chain.DEFAULT_DAY_START
+
+    def _in_chain_order(self, tasks: list[PlannedTask]) -> list[PlannedTask]:
+        """*tasks* (sorted by day) with each day in chain order: goals with a time in time order,
+        the others where they were put (see :mod:`madhura.core.chain`)."""
+        if not any(t.at for t in tasks):
+            return tasks
+        hour = self._day_start()
+        return [t for _day, group in groupby(tasks, key=lambda t: t.plan_date) for t in chain.order(group, hour)]
 
     def _next_task_position(self, d: date) -> int:
         row = self._one("SELECT MAX(position) AS p FROM tasks WHERE plan_date = ?", (to_date_str(d),))
@@ -545,20 +560,28 @@ class Repository:
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
     def tasks_for_date(self, d: date, include_done: bool = True) -> list[PlannedTask]:
-        """Tasks planned for *d*, by position."""
+        """Tasks planned for *d*, in chain order (by position, goals with a time in time order)."""
         sql = "SELECT * FROM tasks WHERE plan_date = ?"
         if not include_done:
             sql += " AND done = 0"
         sql += " ORDER BY position, id"
-        return [self._task(r) for r in self._all(sql, (to_date_str(d),))]
+        return self._in_chain_order([self._task(r) for r in self._all(sql, (to_date_str(d),))])
 
     def tasks_between(self, start_d: date, end_d: date) -> list[PlannedTask]:
-        """Tasks planned for ``start_d <= day <= end_d``, by day, then position."""
+        """Tasks planned for ``start_d <= day <= end_d``, by day, each day in chain order."""
         rows = self._all(
             "SELECT * FROM tasks WHERE plan_date >= ? AND plan_date <= ? ORDER BY plan_date, position, id",
             (to_date_str(start_d), to_date_str(end_d)),
         )
-        return [self._task(r) for r in rows]
+        return self._in_chain_order([self._task(r) for r in rows])
+
+    def tasks_with(self, person: str, start_d: date | None = None) -> list[PlannedTask]:
+        """Tasks with *person* (any case) on or after *start_d*, by day, each day in chain order."""
+        rows = self._all(
+            "SELECT * FROM tasks WHERE person = ? COLLATE NOCASE AND plan_date >= ? ORDER BY plan_date, position, id",
+            ((person or "").strip(), to_date_str(start_d) if start_d is not None else ""),
+        )
+        return self._in_chain_order([self._task(r) for r in rows])
 
     def people(self) -> list[str]:
         """Names used on tasks, most recently used first (for completion)."""
@@ -588,6 +611,31 @@ class Repository:
         """Delete a task."""
         self._exec("DELETE FROM tasks WHERE id = ?", (int(task_id),))
 
+    def restore_task(self, task: PlannedTask) -> int:
+        """Put a deleted task back exactly as it was (undo). Returns its id: the old one, or a new
+        one when that has been taken since."""
+        with self.transaction():
+            free = self._one("SELECT 1 FROM tasks WHERE id = ?", (task.id,)) is None
+            cur = self._exec(
+                "INSERT INTO tasks(id, title, project, minutes, plan_date, position, done, created_at, completed_at, fear, person, at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    task.id if free else None,
+                    task.title,
+                    _opt_str(task.project),
+                    int(task.minutes),
+                    to_date_str(task.plan_date),
+                    int(task.position),
+                    int(bool(task.done)),
+                    to_iso(task.created_at),
+                    to_iso(task.completed_at) if task.completed_at else None,
+                    task.fear,
+                    _opt_str(task.person),
+                    task.at,
+                ),
+            )
+        return int(cur.lastrowid)  # type: ignore[arg-type]
+
     def set_task_done(self, task_id: int, done: bool, at: datetime | None = None) -> None:
         """Mark done (completed_at = *at* or now) or undone (completed_at cleared)."""
         completed = to_iso(at or self._now()) if done else None
@@ -602,7 +650,7 @@ class Repository:
             "SELECT * FROM tasks WHERE done = 0 AND plan_date < ? ORDER BY plan_date, position, id",
             (to_date_str(d),),
         )
-        return [self._task(r) for r in rows]
+        return self._in_chain_order([self._task(r) for r in rows])
 
     def move_tasks_to_date(self, ids: Iterable[int], d: date) -> None:
         """Move tasks to *d*, appended after existing ones in the given order."""
@@ -614,6 +662,25 @@ class Repository:
                     (to_date_str(d), position, int(task_id)),
                 )
                 position += 1
+
+    def place_task(self, task_id: int, d: date, index: int | None = None) -> int | None:
+        """Link a task into the chain of *d* at *index* (None = the end), moving it there from
+        whatever day it was on. A task with a time lands at the nearest place that keeps the day's
+        times in order. Returns the index it got (None when the task is gone)."""
+        with self.transaction():
+            task = self.get_task(task_id)
+            if task is None:
+                return None
+            day = [t for t in self.tasks_for_date(d) if t.id != task.id]
+            got = chain.slot(day, task.at, index, self._day_start())
+            day.insert(got, task)
+            for position, t in enumerate(day):
+                if t.id == task.id or t.position != position:
+                    self._exec(
+                        "UPDATE tasks SET plan_date = ?, position = ? WHERE id = ?",
+                        (to_date_str(d), position, t.id),
+                    )
+        return got
 
     def reorder_tasks(self, ids: Sequence[int]) -> None:
         """Set positions 0..n-1 following *ids*."""

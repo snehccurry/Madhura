@@ -243,6 +243,7 @@ def create_context(
     ctx.flags["restored_backup"] = restored
     ctx.flags["first_run"] = first_run
     repo.today_fn = ctx.today
+    repo.day_start_fn = ctx.day_start_hour
     notifier.set_tray_getter(lambda: ctx.tray)
 
     def on_setting(key: str) -> None:
