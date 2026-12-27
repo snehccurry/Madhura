@@ -12,8 +12,8 @@ time goes exactly where it is dropped. :func:`order` applies the same rule to ro
 in some other order (added from Up next, moved from another day, or the day start changed).
 
 A second rule decides what comes next (:func:`next_goal`): the first unfinished goal, passing over
-goals that were *skipped*. A goal is skipped when a focus block is completed on one below it
-(:func:`open_above`), until it is moved or worked on (``Repository.skipped_goals``).
+goals that were *skipped*. A goal is skipped when a focus block runs on one below it
+(:func:`open_above`) and is completed, until it is moved or worked on (``Repository.skipped_goals``).
 """
 
 from __future__ import annotations

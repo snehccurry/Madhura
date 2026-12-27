@@ -300,6 +300,38 @@ def test_moving_a_skipped_goal_by_hand_makes_it_count_again(day: AppContext) -> 
     assert _offered(day) == "A"
 
 
+def test_what_is_put_on_top_during_a_block_is_next(day: AppContext) -> None:
+    """Nobody skipped it: it wasn't there when the block began."""
+    a, b, c, d = _plan(day, "A B C D")
+    plan, up = win_of(day).pages["plan"], page_of(day).idle_view.up_next
+    assert isinstance(plan, PlanPage)
+
+    def marked() -> list[str]:
+        plan.refresh()
+        return [g.title for g in plan.goals_of(TODAY) if plan.goal_row(g.id).model.state == "next"]  # type: ignore[union-attr]
+
+    up.start_task(b)
+    assert marked() == ["C"]
+    plan.move_goal(d, -3)
+    assert [g.id for g in plan.goals_of(TODAY)] == [d, a, b, c] and marked() == ["D"]
+    plan.move_to_next_day(a)
+    win_of(day).toasts.trigger_action()  # A is still a skipped one
+    advance(day, day.engine.planned_seconds + 1)
+    pump()
+    sheet = day.window.sheet_host.current()  # type: ignore[union-attr]
+    assert sheet.next_row.goal.id == d
+    sheet.done_button.click()
+    assert _offered(day) == "D"
+    up.start_task(c)
+    plan.add_goal(TODAY, QuickGoal("Urgent"), 0)
+    assert marked() == ["Urgent"]
+    advance(day, 120)
+    day.engine.finish()
+    pump()
+    day.window.sheet_host.current().done_button.click()  # type: ignore[union-attr]
+    assert _offered(day) == "Urgent"
+
+
 def test_an_ai_app_can_put_a_goal_first(day: AppContext) -> None:
     a, b, c = _plan(day, "A B C")
     _work_on(day, b).done_button.click()

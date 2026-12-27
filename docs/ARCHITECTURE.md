@@ -436,14 +436,15 @@ is never filled in or suggested: only the user writes it.
 sheet and panel, the break view, nudges, the plan card and the Plan page). It is **the first unfinished
 goal of today**, with these exceptions:
 
-- **Skipped goals are passed over.** When a block is completed, the unfinished goals above its goal count
-  as skipped for the rest of the day (`Repository.skipped_goals()`). Moving such a goal, giving it another
-  time or working on it ends that. A goal that is added or moved to the top is simply the first one. When
-  only skipped goals are left, the first of them is next.
+- **Skipped goals are passed over.** While a block runs, the unfinished goals that were above its goal
+  when it began count as skipped, and when it is completed they stay that for the rest of the day
+  (`Repository.skipped_goals()`). Moving such a goal, giving it another time or working on it ends that. A
+  goal that is added or moved to the top, also during the block, is simply the first one. When only
+  skipped goals are left, the first of them is next.
 - **The goal just finished is not offered in its own summary**, nor anywhere else until the summary is
   answered, because *Mark done* is ticked there. Left unticked, the goal needs another block and is
   offered again.
-- **While a session runs**, its goal and those above it are left out, so the Plan page marks what follows.
+- **While a session runs**, its own goal is left out, so the Plan page marks what comes after it.
 
 **Reminders** (`services/goal_reminders.py`, on when `goal_reminders` is) follow the habit reminders:
 

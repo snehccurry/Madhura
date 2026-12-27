@@ -148,6 +148,24 @@ def test_a_completed_block_skips_the_unfinished_goals_above(repo: Repository) ->
     assert repo.skipped_goals() == set()
 
 
+@pytest.mark.parametrize(("outcome", "after"), [("completed", "B"), ("ended_early", ""), ("abandoned", "")])
+def test_goals_count_as_skipped_while_the_block_runs(repo: Repository, outcome: str, after: str) -> None:
+    """Those that stood above when it began; later on only when it was completed."""
+    a, b, c, d = (repo.add_task(t, plan_date=DAY) for t in "ABCD")
+    sid = repo.create_session("C", None, c, datetime(2026, 10, 14, 9), 1500)
+    assert repo.skipped_goals() == {a, b}
+    repo.place_task(d, DAY, 0)
+    repo.place_task(a, DAY, 2)
+    assert titles(repo) == ["D", "B", "A", "C"] and repo.skipped_goals() == {b}  # the user's own order
+    goal = repo.get_task(b)
+    assert goal is not None
+    repo.delete_task(b)
+    repo.place_task(repo.restore_task(goal), DAY, 1, skipped=True)  # an undo
+    assert repo.skipped_goals() == {b}
+    repo.update_session(sid, outcome=outcome)
+    assert "".join(t.title for t in repo.tasks_for_date(DAY) if t.id in repo.skipped_goals()) == after
+
+
 def test_only_todays_blocks_on_todays_goals_skip(repo: Repository) -> None:
     _a, b = (repo.add_task(t, plan_date=DAY) for t in "AB")
     _c, d = (repo.add_task(t, plan_date=NEXT) for t in "CD")

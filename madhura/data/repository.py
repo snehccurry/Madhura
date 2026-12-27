@@ -46,7 +46,8 @@ ENGINE_SNAPSHOT_KEY = "engine_snapshot"
 RECOVERED_FROM_KEY = "recovered_from"
 #: The highest id of a deleted task (see ``Repository._new_task_id``).
 _LAST_DELETED_TASK = "last_deleted_task"
-#: The goals of a day that were skipped, as ``{"date": day, "ids": [...]}`` (see ``Repository.skipped_goals``).
+#: The goals of a day that were skipped, see ``Repository.skipped_goals``: ``{"date": day, "ids": [...],
+#: "block": id, "passed": [...]}``, the last two for the session started last and the goals above its own.
 _SKIPPED_GOALS = "skipped_goals"
 
 _SESSION_FIELDS = {
@@ -320,12 +321,17 @@ class Repository:
         fear: str | None = None,
     ) -> int:
         """Insert an 'active' session row; returns its id."""
-        cur = self._exec(
-            "INSERT INTO sessions(task, project, planned_task_id, started_at, planned_seconds, fear, outcome)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'active')",
-            (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds)), clean_fear(fear)),
-        )
-        return int(cur.lastrowid)  # type: ignore[arg-type]
+        with self.transaction():
+            cur = self._exec(
+                "INSERT INTO sessions(task, project, planned_task_id, started_at, planned_seconds, fear, outcome)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'active')",
+                (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds)), clean_fear(fear)),
+            )
+            session_id = int(cur.lastrowid)  # type: ignore[arg-type]
+            skips = self._skips()
+            skips |= {"block": session_id, "passed": chain.open_above(self.tasks_for_date(self._today()), planned_task_id)}
+            self._save_skips(skips)
+        return session_id
 
     def update_session(self, session_id: int, **fields: Any) -> None:
         """Update columns of a session (datetimes/enums converted; *_seconds rounded to int)."""
@@ -724,30 +730,44 @@ class Repository:
     # ------------------------------------------------------------------ skipped goals
 
     def skipped_goals(self) -> set[int]:
-        """Today's goals that were skipped: they stood above a goal when a block on it was completed.
-        Moving a goal, giving it another time or working on it ends that. What is next passes over
-        them (:func:`madhura.core.chain.next_goal`)."""
-        saved = self.kv_get(_SKIPPED_GOALS)
-        if not isinstance(saved, dict) or saved.get("date") != to_date_str(self._today()):
-            return set()
-        return {int(i) for i in saved.get("ids") or ()}
+        """Today's goals that were skipped: they stood above a goal when a block on it began and when it
+        was completed. While it runs they already count. Moving a goal, giving it another time or
+        working on it ends that. What is next passes over them (:func:`madhura.core.chain.next_goal`)."""
+        skips = self._skips()
+        block = self.get_session(skips["block"]) if skips["passed"] else None
+        return skips["ids"] | (skips["passed"] if block is not None and block.outcome == Outcome.ACTIVE else set())
 
     def set_skipped(self, ids: Iterable[int], skipped: bool) -> None:
         """Mark today's goals *ids* as skipped, or not skipped any more."""
-        old = self.skipped_goals()
-        new = old | set(ids) if skipped else old - set(ids)
-        if new != old:
-            self.kv_set(_SKIPPED_GOALS, {"date": to_date_str(self._today()), "ids": sorted(new)} if new else None)
+        skips, ids = self._skips(), set(ids)
+        if skipped:
+            skips["ids"] |= ids - self.skipped_goals()
+        else:
+            skips["ids"] -= ids
+            skips["passed"] -= ids
+        self._save_skips(skips)
 
     def _note_worked_on(self, session_id: int) -> None:
         """A block that counts has ended: its goal isn't a skipped one, and when it was completed, the
-        unfinished goals above it are."""
+        unfinished goals it passed over are."""
         session, today = self.get_session(session_id), self._today()
         if session is None or session.planned_task_id is None or logical_date(session.started_at, self._day_start()) != today:
             return
         self.set_skipped([session.planned_task_id], False)
-        if session.outcome == Outcome.COMPLETED:
-            self.set_skipped(chain.open_above(self.tasks_for_date(today), session.planned_task_id), True)
+        skips = self._skips()
+        if session.outcome == Outcome.COMPLETED and skips["block"] == session_id:
+            self.set_skipped(skips["passed"] & chain.open_above(self.tasks_for_date(today), session.planned_task_id), True)
+
+    def _skips(self) -> dict[str, Any]:
+        """What :data:`_SKIPPED_GOALS` holds for today."""
+        saved, today = self.kv_get(_SKIPPED_GOALS), to_date_str(self._today())
+        if not isinstance(saved, dict) or saved.get("date") != today:
+            saved = {}
+        return {"date": today, "ids": set(saved.get("ids", ())), "block": saved.get("block"), "passed": set(saved.get("passed", ()))}
+
+    def _save_skips(self, skips: dict[str, Any]) -> None:
+        if skips != self._skips():
+            self.kv_set(_SKIPPED_GOALS, skips | {"ids": sorted(skips["ids"]), "passed": sorted(skips["passed"])})
 
     # ================================================================== habits
 

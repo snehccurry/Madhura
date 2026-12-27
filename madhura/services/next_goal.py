@@ -3,14 +3,14 @@ break view and nudges.
 
 It is **the first unfinished goal of today**, except that
 
-* goals that were **skipped** are passed over: they stood above a goal when a block on it was completed.
-  Moving a skipped goal, giving it another time or working on it makes it count again
+* goals that were **skipped** are passed over: they stood above a goal while a block on it ran and was
+  completed. Moving a skipped goal, giving it another time or working on it makes it count again
   (``Repository.skipped_goals``); a goal added or moved to the top was never skipped. When only
   skipped goals are left, the first of them is next;
 * the goal **just finished** is left out in its summary, and everywhere else until that summary is
   answered: "Mark done" is ticked there, so it most likely is. Left unticked, it needs another block
   and is offered again;
-* while a session runs, its goal and the ones above it are left out: what comes after this one?
+* while a session runs, its goal is left out and those above it count as skipped: what comes after?
 
 The order itself is :func:`madhura.core.chain.next_goal`.
 """
@@ -49,7 +49,6 @@ def next_goal(
             busy = session.planned_task_id
         elif engine.is_active:
             busy = engine.planned_task_id
-            skipped |= chain.open_above(goals, busy)
         else:
             busy = _just_completed(ctx)
     except sqlite3.Error:
