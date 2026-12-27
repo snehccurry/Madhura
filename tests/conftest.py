@@ -146,8 +146,10 @@ def _no_real_user_input(monkeypatch: pytest.MonkeyPatch) -> None:
 def _qt_hygiene() -> Iterator[None]:
     """Leave no Qt state behind: after every test (and after its own fixtures' teardown) drop the
     popup stack, hide open popups, delete every leftover parentless window (pills, panels, main
-    windows), collect garbage at a safe point and run the resulting deferred deletes, and put the
-    pointer back in its corner: a window of a later test would open under it, with a row hovered.
+    windows), collect garbage at a safe point and run the resulting deferred deletes, let go of the
+    mouse buttons (a double click of ``qtbot`` keeps one down, and then nothing is hovered any more)
+    and put the pointer back in its corner: a window of a later test would open under it, with a row
+    hovered.
 
     Without this, windows from earlier tests pile up — each theme/QSS change re-polishes all of
     them (the suite slowed down quadratically) — and cyclic garbage holding Qt objects is
@@ -157,7 +159,8 @@ def _qt_hygiene() -> Iterator[None]:
     if "PySide6.QtWidgets" not in sys.modules:
         return
     from PySide6.QtCore import QCoreApplication, QEvent, Qt
-    from PySide6.QtGui import QCursor
+    from PySide6.QtGui import QCursor, QWindow
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance()
@@ -180,6 +183,13 @@ def _qt_hygiene() -> Iterator[None]:
     gc.collect()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gc.freeze()  # survivors are long-lived (modules, caches): keep the next collection small
+    if app.mouseButtons() != Qt.MouseButton.NoButton:
+        window = QWindow()
+        window.create()
+        for button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):
+            if app.mouseButtons() & button:
+                QTest.mouseRelease(window, button)
+        window.destroy()
     if (QCursor.pos().x(), QCursor.pos().y()) != POINTER_HOME:
         QCursor.setPos(*POINTER_HOME)
     theme = sys.modules.get("madhura.ui.theme")
