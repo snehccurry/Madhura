@@ -120,8 +120,9 @@ when visible (`on_shown()` refreshes a dirty page), so a hidden page costs nothi
    rest, nudges, away, habit and goal reminders, the `DayWatcher`, and finally **`engine.restore()`** once
    everything is connected.
 7. Show the window, or stay in the tray for `--autostart`/`--minimized`/*start minimized* (minimized
-   instead when there is no tray). `after_show()` then shows recovery notices, the onboarding
-   sheet on first run and a pending session summary.
+   instead when there is no tray). `after_show()` then shows recovery notices, notes with the user's
+   own words that nobody had seen when Madhura closed (kv `unseen_words`), the onboarding sheet on
+   first run and a pending session summary.
 
 On quit (`aboutToQuit`, also `commitDataRequest`): flush settings, `engine.checkpoint()`, commit
 pending undo-deletes, hide the tray, `PRAGMA wal_checkpoint(TRUNCATE)` and close the database.
@@ -162,8 +163,19 @@ Signals (all carry plain `str`/`int` values):
 | `session_split(int)` | the session goes on in a new row on a new day; id of the old row, now closed |
 
 Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `resume()`,
-`extend(minutes)`, `discard_focused(seconds)`, `finish()`, `abandon()`,
+`extend(minutes)`, `discard_focused(seconds, row_id=None)`, `finish()`, `abandon()`,
 `start_break(minutes, label)`, `skip_break()`, `poll()`, `restore()`, `checkpoint()`.
+
+**One session, several rows.** A session that goes on over a night has one `sessions` row per day (see
+*A new day* below), but it is one session. Never compare row ids or add rows up yourself; ask the engine:
+
+| Question | Answer |
+| --- | --- |
+| How much is done, planned, left, and since when? | `focused_seconds`, `planned_seconds`, `remaining_seconds`, `started_at`: always the whole session |
+| Which row do I record against now? | `session_id` |
+| How much of it counts for that row's day? | `row_focused_seconds` |
+| Does this row belong to the running session? | `owns_row(row_id)` |
+| Which rows does a session have, and what do they add up to? | `rows_of(session_id)` and `whole_session(session_id)`, also after it has ended (kv `ended_session_rows`) |
 
 ### Honest-time rules
 
@@ -192,12 +204,12 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
 - **Missed check-ins:** two misses in a row call `engine.pause(at=<time of the first miss>)`, a
   retroactive pause clamped to the segment start (or to the start of the idle stretch, when
   `AwayService` saw one begin earlier).
-- **Finishing:** less than 60 s focused → `abandoned` and the row is deleted ("Too short to save").
-  Remaining ≤ 1 s → `completed`. Otherwise → `ended_early`. `abandon()` keeps the row (as
-  `abandoned`) only if at least 60 s were focused.
+- **Finishing** (all of this is about the whole session): less than 60 s focused → `abandoned` and the
+  row is deleted ("Too short to save"). Remaining ≤ 1 s → `completed`. Otherwise → `ended_early`.
+  `abandon()` keeps the rows (as `abandoned`) only if at least 60 s were focused.
 - **Persistence:** every transition and a **30 s heartbeat** write a JSON snapshot (kv
-  `engine_snapshot`, version 1: state, session id, task, planned seconds, `focused_before`,
-  `segment_start`, pause and break anchors, `last_alive`) **and** the session row's
+  `engine_snapshot`, version 1: state, session id, the rows of earlier days, task, planned seconds,
+  `focused_before`, `segment_start`, pause and break anchors, `last_alive`) **and** the session row's
   `focused_seconds`/`paused_seconds` in one transaction (`repo.save_engine_checkpoint`).
 - **Restore** (once at startup): `gap = now − last_alive`.
   - FOCUS whose focused-at-death already covers the plan → completed with `restored=True` (a toast, no sheet).
@@ -211,9 +223,12 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   - An invalid snapshot or a missing row is discarded. Any other leftover `active` rows are
     closed as `ended_early` (or deleted under 60 s).
 - **A new day:** when focus starts again (after sleep, a restart or a pause) on a later logical day
-  than the session's, the old row is closed as `ended_early` (deleted under 60 s) and the session goes
-  on in a new row with the time that is left, so today's work counts for today. That emits
-  `session_split`, not `session_finished`: for the user nothing has ended.
+  than its row's, that row is closed as `ended_early` and the session goes on in a new row with the time
+  that is left, so today's work counts for today. That emits `session_split`, not `session_finished`:
+  for the user nothing has ended. A part under 60 s gets no row of its own: before the night the row
+  moves to the new day, and at the end the last seconds go to the row before (`merge_session`). The last
+  row gets the outcome; `abandon()` marks all of them. Time away that is removed from an earlier row
+  goes back on the timer.
 - **Natural completion order:** transaction (row ended, snapshot cleared or set to break) →
   internal state → `session_finished(id, 'completed', False)` → either `break_started` +
   `state_changed('break')` with no intermediate `'idle'`, or `state_changed('idle')`.
@@ -262,12 +277,14 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `tasks(plan_date)`. Datetimes are stored as naive local ISO strings, dates as `YYYY-MM-DD`.
 
 `kv` keys: `rest_log` (rests and breaks per logical date, with the time taken), `rest_streak`,
-`engine_snapshot`, `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
+`engine_snapshot`, `ended_session_rows` (the last session that ended in more than one row),
+`pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
+`habits_done_by_running_session` (habits its evening completed, taken back if it is abandoned),
 `goal_reminder_later` (goals put off with "10 min later", with how often),
 `last_deleted_task` (so a new goal never gets the id of a deleted one),
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
-`insights_range`, `tray_hint_shown`, `recovered_from`.
+`insights_range`, `tray_hint_shown`, `unseen_words`, `recovered_from`.
 
 **Counting rule** (shared by totals, the goal ring, streaks, heatmap and projects): only the
 `focused_seconds` of `completed` and `ended_early` sessions count. `abandoned` rows appear only
@@ -309,7 +326,7 @@ prefix are `FocusEngine` signals:
 | --- | --- | --- |
 | `session_started`, `session_finished`, `session_extended` | `app.py` | `events.data_changed("sessions")` |
 | `session_finished` | `FocusPage` | `present_session_complete()` in `overlays/session_complete.py`: the in-window summary sheet if the window is active, otherwise a `CompletionPanel` plus a pending sheet (kv `pending_complete`), a toast for restored or abandoned sessions; sound `complete` |
-| `session_finished` | `HabitReminderService` | auto-complete focus habits, deliver reminders held during the session |
+| `session_finished`, `session_split` | `HabitReminderService` | auto-complete focus habits of each day, deliver reminders held during the session |
 | `away_detected` | `FocusPage` | the away banner (*Resume · Finish · Abandon*); `app.py` also re-checks the logical day |
 | `break_finished(True)` | `FocusPage` | sound `break_over`, a notification if hidden, the idle view with the next task filled in |
 | `tick` | `CheckInService`, `AwayService`, `ActiveView`, pill, sidebar, tray | evaluate check-ins, sample idle time, repaint (each only when its text changes) |
@@ -484,7 +501,7 @@ Madhura has four kinds of surfaces, each with its own rules:
 | **Sheet** (`widgets/sheet.py`) | inside the main window, over a dimmed backdrop | one at a time with a FIFO queue; traps Tab; <kbd>Esc</kbd> closes (unless not dismissible, like onboarding); <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the primary button; page shortcuts are disabled while open |
 | **Floating panel** (`widgets/popup.py`) | its own top-level window at the screen's bottom-right | check-in, nudge, away, habit and goal reminders, completion panel and the pill |
 | **Popover** (`widgets/popover.py`) | a small card anchored to a widget in the window | custom duration, emoji picker, month calendar, … |
-| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; a deleted session is only removed when the toast expires, a goal at once (*Undo* puts it back); news (`events.toast`) waits its turn, and a note that quotes the user's words (kind `words`) is never dropped |
+| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; a deleted session is only removed when the toast expires, a goal at once (*Undo* puts it back); news (`events.toast`) waits its turn, and a note that quotes the user's words (kind `words`) is never dropped: one that is still unseen when Madhura quits is shown after the next start |
 
 `FloatingPanel` rules (the "never steal focus" promise):
 
