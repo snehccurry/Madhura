@@ -555,6 +555,37 @@ def test_row_menu_actions(focus: AppContext) -> None:  # noqa: F811
     menu.close()
 
 
+@pytest.mark.parametrize("how", ["menu key", "more button", "right click"])
+def test_what_if_i_dont_opens_from_the_menu_of_a_selected_row(focus: AppContext, how: str) -> None:  # noqa: F811
+    """The ⋯ button only shows on the selected row and goes when the field takes the focus."""
+    focus.repo.add_task("First", plan_date=TODAY)
+    tid = focus.repo.add_task("Report", plan_date=TODAY)
+    focus.events.data_changed.emit("tasks")
+    pump()
+    up = _up(focus)
+    row = up.row_for(tid)
+    page_of(focus).idle_view.ensureWidgetVisible(row)
+    if how == "menu key":
+        up.list.setFocus(Qt.FocusReason.TabFocusReason)
+        key(up.list, Qt.Key.Key_Down)
+        key(up.list, Qt.Key.Key_Menu)
+    else:
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(120, 20))
+        assert up.list.hasFocus() and row.is_selected() and row.more_button.isVisible()
+        if how == "more button":
+            QTest.mouseClick(row.more_button, Qt.MouseButton.LeftButton)
+        else:
+            row.customContextMenuRequested.emit(QPoint(120, 20))
+    choose("What if I don't?…")
+    field = up.fear_editor()
+    assert field is not None and field.isVisible() and field.line_edit.hasFocus()
+    QTest.keyClicks(field.line_edit, "The client leaves")
+    QTest.keyClick(field.line_edit, Qt.Key.Key_Return)
+    pump()
+    assert focus.repo.get_task(tid).fear == "The client leaves"
+    assert up.fear_editor() is None and up.list.hasFocus() and up.list.selected_id() == tid
+
+
 def test_task_minutes_badge_cycles(focus: AppContext) -> None:  # noqa: F811
     tid = focus.repo.add_task("A", 25, plan_date=TODAY)
     focus.events.data_changed.emit("tasks")

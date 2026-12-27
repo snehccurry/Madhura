@@ -30,6 +30,10 @@ class Popover(QWidget):
     re-triggering) or Esc, restoring focus to the anchor, and when the anchor is hidden (page
     switch, view swap, window hidden). Follows the anchor when the window is resized or the
     anchor moves (layout change, scrolling). Emits ``closed``.
+
+    Anchor it to something that stays: a button that only shows on a hovered or selected row hides
+    as soon as the popover takes the focus, and would close it. Pass the row, and the button's
+    geometry as ``anchor_rect``.
     """
 
     closed = Signal()

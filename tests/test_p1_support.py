@@ -66,8 +66,18 @@ def choose(text: str) -> None:
             break
     else:
         raise AssertionError(f"{text!r} is not in the menu")
+    window = QApplication.activeWindow()
     QTest.keyClick(menu, Qt.Key.Key_Return)
+    menu_closed(window)
+
+
+def menu_closed(window: QWidget | None) -> None:
+    """Give *window* the keyboard back after a menu: offscreen there is no window manager, so
+    closing a native popup leaves no window active."""
     pump()
+    if window is not None and QApplication.activeWindow() is None:
+        window.activateWindow()
+        pump()
 
 
 def add_session(

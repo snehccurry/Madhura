@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication
 from test_connector import Caller
 from test_h_support import TODAY, key, pump, win_of
-from test_p1_support import choose
+from test_p1_support import choose, menu_closed
 from test_shell_support import advance, dispose_shell, make_shell
 
 from madhura.context import AppContext
@@ -343,6 +343,66 @@ def test_move_to_a_picked_date(ctx: AppContext) -> None:
     pump(3)
     assert ctx.repo.get_task(gid).plan_date == TODAY + timedelta(days=12)  # type: ignore[union-attr]
     assert page.goal_row(gid) is not None  # the chain grew up to that day
+
+
+def _calendar(page: PlanPage) -> MonthPicker:
+    """The calendar on screen, with the keyboard in it."""
+    pump(3)
+    pop = page.popover()
+    assert pop is not None and pop.is_open()
+    picker = pop.content()
+    assert isinstance(picker, MonthPicker) and picker.grid.hasFocus()
+    return picker
+
+
+def test_move_to_a_date_with_the_keyboard(ctx: AppContext) -> None:
+    gid = _add(ctx, "A")
+    page = _page(ctx)
+    page.go_to(TODAY)
+    key(page.chain, Qt.Key.Key_Down)
+    assert page.chain.current() == ("goal", gid)
+    key(page.chain, Qt.Key.Key_Menu)
+    choose("Move to a date…")
+    grid = _calendar(page).grid
+    QTest.keyClick(grid, Qt.Key.Key_Right)
+    QTest.keyClick(grid, Qt.Key.Key_Return)
+    pump(3)
+    assert _titles(ctx, TOMORROW) == ["A"] and page.popover() is None
+    assert page.chain.hasFocus() and page.chain.current() == ("goal", gid)
+
+
+def test_move_to_a_date_with_the_mouse(ctx: AppContext) -> None:
+    gid = _add(ctx, "A")
+    page = _page(ctx)
+    row = page.goal_row(gid)
+    assert row is not None
+    QTest.mouseMove(row, row.card_rect().center().toPoint())
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.card_rect().center().toPoint())
+    assert page.chain.hasFocus() and row.more_button is not None and row.more_button.isVisible()
+    QTest.mouseClick(row.more_button, Qt.MouseButton.LeftButton)
+    menu = page.last_menu()
+    assert menu is not None
+    QApplication.sendEvent(row, QEvent(QEvent.Type.Leave))  # the pointer goes down to the menu's entry
+    action = next(a for a in menu.actions() if a.text() == "Move to a date…")
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+    menu_closed(win_of(ctx))
+    picker = _calendar(page)
+    QTest.mouseClick(picker.grid, Qt.MouseButton.LeftButton, pos=picker.grid.rect_of(TOMORROW).center().toPoint())
+    pump(3)
+    assert _titles(ctx, TOMORROW) == ["A"]
+
+
+def test_picking_the_day_it_is_on_changes_nothing(ctx: AppContext) -> None:
+    a = _add(ctx, "A")
+    _add(ctx, "B")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", a), keyboard=True)
+    key(page.chain, Qt.Key.Key_Menu)
+    choose("Move to a date…")
+    QTest.keyClick(_calendar(page).grid, Qt.Key.Key_Return)
+    pump(3)
+    assert _titles(ctx) == ["A", "B"] and page.popover() is None
 
 
 def test_a_goal_deleted_in_up_next_is_gone_here_too(ctx: AppContext) -> None:

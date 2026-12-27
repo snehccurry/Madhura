@@ -37,7 +37,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent, QPainter, QPaintEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -958,9 +958,17 @@ class PlanPage(PageScroll):
     def _marks(self, first: date, last: date) -> set[date]:
         return {g.plan_date for g in self._ctx.repo.tasks_between(first, last)}
 
-    def _pick_date(self, anchor: QWidget, chosen: Callable[[date], None], *, value: date | None = None, minimum: date | None = None, align: str = "right") -> Popover:
+    def _pick_date(
+        self,
+        anchor: QWidget,
+        chosen: Callable[[date], None],
+        *,
+        value: date | None = None,
+        minimum: date | None = None,
+        anchor_rect: QRect | None = None,
+    ) -> Popover:
         picker = MonthPicker(self.today(), value, minimum=minimum, marks=self._marks)
-        pop = Popover(anchor, picker, align=align)
+        pop = Popover(anchor, picker, align="right", anchor_rect=anchor_rect)
 
         def picked(d: date) -> None:
             pop.dismiss()
@@ -1309,10 +1317,14 @@ class PlanPage(PageScroll):
         row, goal = self.goal_row(goal_id), self._goals.get(int(goal_id))
         if row is None or goal is None:
             return None
-        anchor: QWidget = row.more_button if row.more_button is not None and row.more_button.isVisible() else row
-        return self._pick_date(anchor, lambda d: self._move_and_show(goal.id, d), value=goal.plan_date, minimum=self.today())
+        # by the ⋯ button, but held by the row: the button hides when the chain loses the focus
+        spot = row.more_button.geometry() if row.more_button is not None else None
+        return self._pick_date(row, lambda d: self._move_and_show(goal.id, d), value=goal.plan_date, minimum=self.today(), anchor_rect=spot)
 
     def _move_and_show(self, goal_id: int, d: date) -> None:
+        goal = self._ctx.repo.get_task(int(goal_id))
+        if goal is None or goal.plan_date == d:
+            return  # the day it is on already: it keeps its place
         if self._person is None and self._last < d <= self._last + timedelta(days=_NEAR_DAYS):
             self._last = d
         self.move_to(goal_id, d)

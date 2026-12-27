@@ -1413,7 +1413,8 @@ class UpNextCard(Card):
         save = Button("Save", "primary", size="sm", parent=content)
         buttons.addWidget(save)
         lay.addLayout(buttons)
-        pop = Popover(row.more_button, content, align="right")
+        # by the ⋯ button, but held by the row: the button hides when the list loses the focus
+        pop = Popover(row, content, align="right", anchor_rect=row.more_button.geometry())
 
         def commit() -> None:
             self._ctx.repo.update_task(task_id, fear=field.text())
