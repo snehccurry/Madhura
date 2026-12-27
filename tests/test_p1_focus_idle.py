@@ -279,6 +279,30 @@ def test_prefill_after_session_from_first_unfinished(focus: AppContext) -> None:
     assert focus.engine.planned_task_id == first and focus.engine.planned_seconds == 45 * 60
 
 
+def test_a_skipped_goal_does_not_come_back_after_a_block(focus: AppContext) -> None:  # noqa: F811
+    """A is left undone, a block on B completes: the card goes on with C, like the summary, the
+    break and the nudges do, and a refresh doesn't put A back."""
+    a, b, c = (focus.repo.add_task(t, 25, plan_date=TODAY) for t in "ABC")
+    focus.events.data_changed.emit("tasks")
+    card, up = _card(focus), _up(focus)
+    up.list.setFocus()
+    up.list.select_id(b)
+    key(up.list, Qt.Key.Key_Return)
+    assert focus.engine.planned_task_id == b
+    advance(focus, 25 * 60 + 1)
+    focus.repo.set_task_done(b, True)
+    focus.events.data_changed.emit("tasks")
+    focus.engine.start_break(5)
+    advance(focus, 5 * 60 + 1)
+    pump()
+    assert page_of(focus).is_idle_shown()
+    assert card.task_field.text() == "C" and card.planned_task_id() == c
+    focus.events.data_changed.emit("tasks")
+    assert card.task_field.text() == "C"
+    up.toggle_done(c)
+    assert card.task_field.text() == "A" and card.planned_task_id() == a
+
+
 def test_prefill_empty_when_no_up_next(focus: AppContext) -> None:  # noqa: F811
     card = _card(focus)
     card.task_field.set_text("Session")
@@ -305,7 +329,7 @@ def test_untouched_prefill_follows_up_next(focus: AppContext) -> None:  # noqa: 
     repo.add_task("Second", 45, plan_date=TODAY)
     focus.events.data_changed.emit("tasks")
     card, up = _card(focus), _up(focus)
-    card.prefill(up.first_unfinished())
+    card.prefill(up.unfinished()[0])
     assert card.task_field.text() == "First"
     up.toggle_done(a)
     assert card.task_field.text() == "Second" and card.minutes() == 45

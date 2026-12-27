@@ -45,6 +45,7 @@ from madhura.core import chain
 from madhura.core.goal_text import QuickGoal
 from madhura.core.models import PlannedTask
 from madhura.core.timefmt import MONTHS_LONG, WEEKDAYS_LONG, fmt_date_long, fmt_date_short
+from madhura.services.next_goal import next_goal
 from madhura.ui import fonts
 from madhura.ui.pages._habit_kit import fmt_hhmm
 from madhura.ui.pages._plan_kit import (
@@ -532,6 +533,8 @@ class PlanPage(PageScroll):
         self._goals: dict[int, PlannedTask] = {}
         self._days: dict[date, list[PlannedTask]] = {}
         self._loose: list[PlannedTask] = []
+        #: The goal of today marked "Next".
+        self._next: PlannedTask | None = None
         self._pool: dict[_Key, ChainRow] = {}
         self._menu: Menu | None = None
         self._popover: Popover | None = None
@@ -634,12 +637,10 @@ class PlanPage(PageScroll):
 
     def start_stop(self) -> _Key | None:
         """Where the keyboard starts: the next goal of today, else today, else the top."""
-        today = self.today()
-        goal = chain.next_goal(self._days.get(today, []))
-        if goal is not None:
-            return ("goal", goal.id)
+        if self._next is not None:
+            return ("goal", self._next.id)
         stops = self.chain.stops()
-        here = ("day", today.isoformat())
+        here = ("day", self.today().isoformat())
         return here if here in stops else (stops[0] if stops else None)
 
     def _load(self) -> None:
@@ -667,8 +668,17 @@ class PlanPage(PageScroll):
         if self._line_at is not None and self._line_at[1] is not None:
             d, index = self._line_at
             self._line_at = (d, chain.place_above([g.id for g in self.goals_of(d)], self._line_before, index))
+        self._next = self._next_today()
         self._loose = loose
         self._goals = {g.id: g for goals in self._days.values() for g in goals} | {g.id: g for g in loose}
+
+    def _next_today(self) -> PlannedTask | None:
+        """The goal every other place offers too (:func:`next_goal`). While a session runs the one
+        after it, and with the person filter the first one with that person."""
+        goals, engine = self.goals_of(self.today()), self._ctx.engine
+        if goals and self._person is None and not engine.is_active:
+            return next_goal(self._ctx)
+        return chain.next_goal(goals, engine.planned_task_id if engine.is_active else None)
 
     def refresh(self) -> None:
         """Read the goals again and update the rows in place."""
@@ -755,11 +765,10 @@ class PlanPage(PageScroll):
         whole = goals if person is None or not goals else self._ctx.repo.tasks_for_date(d)
         clash = chain.clashes(whole, self._ctx.day_start_hour()) if open_day else {}
         running = engine.planned_task_id if engine.is_active else None
-        upcoming = chain.next_goal(goals, running) if d == today else None
         rows: list[ChainRow] = [day_row]
         for g in goals:
             other = clash.get(g.id)
-            state = "done" if g.done else "now" if g.id == running else "next" if upcoming is not None and g.id == upcoming.id else "open"
+            state = "done" if g.done else "now" if g.id == running else "next" if self._next is not None and g.id == self._next.id else "open"
             rows.append(
                 self._goal_widget(
                     GoalModel(

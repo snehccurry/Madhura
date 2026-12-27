@@ -320,6 +320,23 @@ def test_a_time_that_has_passed_is_shown_as_late(ctx: AppContext, fake_clock: Fa
     assert row.model.late
 
 
+def test_next_is_the_same_everywhere(ctx: AppContext) -> None:
+    """A was skipped and a block on B completed: C is next here too, like in the summary."""
+    a, b, c = (_add(ctx, t) for t in "ABC")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", b), keyboard=True)
+    key(page.chain, Qt.Key.Key_S)
+    advance(ctx, 25 * 60 + 1)
+    ctx.repo.set_task_done(b, True)
+    ctx.events.data_changed.emit("tasks")
+    win_of(ctx).show_page("plan")
+    pump(3)
+    states = [page.goal_row(g).model.state for g in (a, b, c)]  # type: ignore[union-attr]
+    assert states == ["open", "done", "next"]
+    assert page.start_stop() == ("goal", c) and next_goal(ctx).id == c  # type: ignore[union-attr]
+
+
 # =========================================================================== moving
 
 

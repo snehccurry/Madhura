@@ -46,6 +46,7 @@ from madhura.core.timefmt import (
     greeting,
     plan_heading,
 )
+from madhura.services.next_goal import next_goal
 from madhura.ui import fonts, icons, theme
 from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
 from madhura.ui.widgets._common import elide
@@ -1144,11 +1145,6 @@ class UpNextCard(Card):
         """Shown tasks that are not done."""
         return [t for t in self._tasks if not t.done]
 
-    def first_unfinished(self) -> PlannedTask | None:
-        """First unfinished task for today (the prefill candidate)."""
-        rows = self.unfinished()
-        return rows[0] if rows else None
-
     def row_for(self, task_id: int) -> _TaskRow | None:
         """The row widget of ``task_id``."""
         for row in self.list.rows:
@@ -2097,7 +2093,7 @@ class IdleView(PageScroll):
                 self.plan_card.refresh()
             if "upnext" in dirty:
                 self.up_next.refresh()
-                self.plan_card.sync_prefill(self.up_next.first_unfinished())
+                self.plan_card.sync_prefill(next_goal(self._ctx))
             if "today" in dirty:
                 self.today_card.refresh()
             if "parking" in dirty:
@@ -2336,7 +2332,7 @@ class IdleView(PageScroll):
     # ------------------------------------------------------------------ flows
 
     def on_returned_to_idle(self, draft: tuple[str, int] | None = None) -> None:
-        """A session/break ended: prefill the plan card from Up next (else clear it).
+        """A session/break ended: prefill the plan card with the next goal (else clear it).
 
         *draft* — (title, minutes) the user typed into the break's "Next block" — is kept
         instead (see :meth:`PlanCard.set_draft`).
@@ -2348,7 +2344,7 @@ class IdleView(PageScroll):
         if draft is not None:
             self.plan_card.set_draft(*draft)
         else:
-            self.plan_card.prefill(self.up_next.first_unfinished())
+            self.plan_card.prefill(next_goal(self._ctx))
 
     def open_wrap_up(self) -> None:
         """Open the WrapUpSheet."""
