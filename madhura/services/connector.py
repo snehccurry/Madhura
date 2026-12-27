@@ -11,7 +11,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -160,10 +160,6 @@ class ConnectorService:
     def _tell(self, what: str) -> None:
         self._ctx.events.toast.emit(f"{self._client} {what}", "info")
 
-    def _goals(self, tasks: Iterable[PlannedTask]) -> list[PlannedTask]:
-        """*tasks* without the ones the user just deleted (their Undo is still open)."""
-        return [t for t in tasks if t.id not in self._ctx.deleting_goals]
-
     # ------------------------------------------------------------------ lookups
     def _day(self, args: Mapping[str, Any]) -> date:
         today = self._ctx.today()
@@ -186,7 +182,7 @@ class ConnectorService:
     def _goal(self, args: Mapping[str, Any], key: str = "id") -> PlannedTask:
         goal_id = _whole(args, key, 1, 2**53, required=True)
         task = self._ctx.repo.get_task(goal_id or 0)
-        if task is None or not self._goals([task]):
+        if task is None:
             raise _Refused(f"There is no goal {goal_id}. Call get_day for the current ids.")
         return task
 
@@ -250,7 +246,7 @@ class ConnectorService:
         focused = analytics.total_seconds(sessions)
         if d == today and str(ctx.engine.state) in _RUNNING:
             focused += int(ctx.engine.focused_seconds)
-        goals = self._goals(repo.tasks_for_date(d))
+        goals = repo.tasks_for_date(d)
         habits = [h for h in repo.habits() if hcore.is_scheduled(h, d)]
         habits.sort(key=lambda h: hcore.sort_key(h, day_start_hour=dsh))
         logs = {lg.habit_id: lg for lg in repo.habit_logs_for_date(d)}
@@ -277,7 +273,7 @@ class ConnectorService:
             out["planned_minutes_left"] = planned
         if d == today:
             out["session"] = self._session_out()
-            earlier = self._goals(repo.unfinished_before(today))
+            earlier = repo.unfinished_before(today)
             if earlier:
                 out["unfinished_from_earlier"] = [self._goal_out(t, with_date=True) for t in earlier[-30:]]
             thoughts = repo.open_captures()
@@ -419,7 +415,7 @@ class ConnectorService:
         wanted = list(dict.fromkeys(ids))
         repo.reorder_tasks(wanted + [i for i in current if i not in set(wanted)])
         self._changed("tasks", "put your goals in order")
-        return {"date": to_date_str(d), "goals": [self._goal_out(t) for t in self._goals(repo.tasks_for_date(d))]}
+        return {"date": to_date_str(d), "goals": [self._goal_out(t) for t in repo.tasks_for_date(d)]}
 
     def _delete_goal(self, args: Mapping[str, Any]) -> dict[str, Any]:
         task = self._goal(args)

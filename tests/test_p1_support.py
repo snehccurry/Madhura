@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from madhura.context import AppContext
 from madhura.ui.main_window import MainWindow
@@ -52,6 +53,21 @@ def show(ctx: AppContext, width: int = 1120, height: int = 760) -> MainWindow:
 def key(widget: QWidget, k: Qt.Key, mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier, text: str = "") -> None:
     """Send a key press directly to ``widget`` (works offscreen without window activation)."""
     QApplication.sendEvent(widget, QKeyEvent(QEvent.Type.KeyPress, k, mods, text))
+
+
+def choose(text: str) -> None:
+    """Pick *text* from the open menu with the arrow keys and Enter."""
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    for _ in menu.actions():
+        QTest.keyClick(menu, Qt.Key.Key_Down)
+        active = menu.activeAction()
+        if active is not None and active.text() == text:
+            break
+    else:
+        raise AssertionError(f"{text!r} is not in the menu")
+    QTest.keyClick(menu, Qt.Key.Key_Return)
+    pump()
 
 
 def add_session(

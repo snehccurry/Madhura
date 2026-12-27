@@ -180,8 +180,6 @@ class AppContext:
     day_watcher: Any = None
     #: Free-form per-run state for the shell (e.g. ``"quitting"``); not persisted.
     flags: dict[str, Any] = field(default_factory=dict)
-    #: Goals the user deleted whose Undo is still open: gone for everyone, but still in the database.
-    deleting_goals: set[int] = field(default_factory=set)
 
     # ------------------------------------------------------------------ time helpers
 

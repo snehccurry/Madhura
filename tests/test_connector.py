@@ -279,13 +279,23 @@ def test_every_change_to_a_session_is_announced(ai: Caller) -> None:
         assert words in ai.toasts[-1]
 
 
-def test_a_goal_being_deleted_is_gone_for_the_ai(ai: Caller) -> None:
+def test_a_goal_deleted_in_up_next_is_gone_for_the_ai(ai: Caller) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from madhura.ui.pages.focus.idle_view import UpNextCard
+
     ctx = ai.ctx
     kept, going = ctx.repo.add_task("Keep"), ctx.repo.add_task("Going")
-    ctx.deleting_goals.add(going)  # Undo is still on screen
-    assert [g["id"] for g in ai("get_day")["goals"]] == [kept]
-    assert "no goal" in ai.refused("change_goal", id=going, minutes=50)
-    assert [g["id"] for g in ai("order_goals", ids=[kept])["goals"]] == [kept]
+    host = QWidget()
+    try:
+        card = UpNextCard(ctx, host)
+        card.refresh()
+        card.delete_task(going)  # Undo is still on screen
+        assert [g["id"] for g in ai("get_day")["goals"]] == [kept]
+        assert "no goal" in ai.refused("change_goal", id=going, minutes=50)
+        assert [g["id"] for g in ai("order_goals", ids=[kept])["goals"]] == [kept]
+    finally:
+        host.deleteLater()
 
 
 def test_a_goal_cannot_be_moved_to_a_day_that_is_over(ai: Caller) -> None:

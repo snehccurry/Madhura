@@ -1088,8 +1088,8 @@ class _TaskList(QWidget):
 class UpNextCard(Card):
     """Today's planned tasks ("Up next"): rows, a permanent add row and keyboard control.
 
-    Deleting is undoable (the row disappears now; the database delete happens when the "Undo"
-    toast expires or on quit). Starting a row calls ``engine.start(title, minutes, project,
+    Deleting writes at once, like on the Plan page, so the task is gone for every page, reminder and
+    AI app; "Undo" in the toast puts it back in its old place. Starting a row calls ``engine.start(title, minutes, project,
     planned_task_id=id)``.
     """
 
@@ -1099,7 +1099,6 @@ class UpNextCard(Card):
         self._undo = undo or UndoQueue(ctx, self)
         self._fear_popover: Popover | None = None
         self._fear_editor: TextField | None = None
-        self._pending_delete = ctx.deleting_goals
         self._tasks: list[PlannedTask] = []
         self._add_minutes = DEFAULT_TASK_MINUTES
         self._menu: Menu | None = None
@@ -1138,7 +1137,7 @@ class UpNextCard(Card):
     # ------------------------------------------------------------------ data
 
     def tasks(self) -> list[PlannedTask]:
-        """Tasks shown (unfinished by position, then done), excluding pending deletes."""
+        """Tasks shown (unfinished by position, then done)."""
         return list(self._tasks)
 
     def unfinished(self) -> list[PlannedTask]:
@@ -1157,10 +1156,6 @@ class UpNextCard(Card):
                 return row
         return None
 
-    def pending_deletes(self) -> set[int]:
-        """Ids hidden while their delete can still be undone."""
-        return set(self._pending_delete)
-
     def refresh(self) -> None:
         """Re-read today's tasks and rebuild the rows (deferred while a row is being edited)."""
         if self._editing:
@@ -1168,7 +1163,7 @@ class UpNextCard(Card):
             return
         self._deferred_refresh = False
         today = self._ctx.today()
-        all_tasks = [t for t in self._ctx.repo.tasks_for_date(today) if t.id not in self._pending_delete]
+        all_tasks = self._ctx.repo.tasks_for_date(today)
         undone = [t for t in all_tasks if not t.done]
         done = sorted((t for t in all_tasks if t.done), key=lambda t: (t.completed_at or t.created_at, t.id))
         self._tasks = undone + done
@@ -1277,13 +1272,16 @@ class UpNextCard(Card):
         return engine.start(task.title, task.minutes, task.project, planned_task_id=task.id)
 
     def delete_task(self, task_id: int) -> None:
-        """Hide the task now; delete it when the "Undo" toast goes."""
-        task = self._task(task_id)
-        if task is None or task_id in self._pending_delete:
+        """Delete the task; the toast's "Undo" puts it back where it was."""
+        repo = self._ctx.repo
+        task = repo.get_task(task_id)
+        if task is None:
             return
+        place = [t.id for t in repo.tasks_for_date(task.plan_date)].index(task_id)
         index = self.list.selected_index()
         had_focus = self.list.hasFocus()
-        self._pending_delete.add(task_id)
+        repo.delete_task(task_id)
+        self._changed()
         self.refresh()
         if had_focus:
             if self.list.rows:
@@ -1291,17 +1289,15 @@ class UpNextCard(Card):
             else:
                 self.focus_add_field()
 
-        def commit() -> None:
-            self._pending_delete.discard(task_id)
-            self._ctx.repo.delete_task(task_id)
-            self._changed()
-
         def undo() -> None:
-            self._pending_delete.discard(task_id)
+            with repo.transaction():
+                back = repo.restore_task(task)
+                repo.place_task(back, task.plan_date, place)
+            self._changed()
             self.refresh()
-            self.list.select_id(task_id)
+            self.list.select_id(back)
 
-        self._undo.push(f"Deleted {_quote(task.title, 32)}", commit, undo)
+        self._undo.push(f"Deleted {_quote(task.title, 32)}", lambda: None, undo)
 
     def move_to_tomorrow(self, task_id: int) -> date | None:
         """Move the task to the next work day (undoable). Returns the new date."""

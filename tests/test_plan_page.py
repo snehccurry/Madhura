@@ -8,16 +8,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QTextDocument
+from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractButton, QApplication
+from test_connector import Caller
 from test_h_support import TODAY, key, pump, win_of
-from test_shell_support import dispose_shell, make_shell
+from test_p1_support import choose
+from test_shell_support import advance, dispose_shell, make_shell
 
 from madhura.context import AppContext
 from madhura.core.clock import FakeClock
 from madhura.core.goal_text import QuickGoal
+from madhura.services.next_goal import next_goal
 from madhura.ui.pages.goal_editor import GoalEditorSheet
 from madhura.ui.pages.plan_page import DAYS_STEP, PlanPage
 from madhura.ui.widgets.month_picker import MonthPicker
@@ -57,6 +61,12 @@ def _titles(ctx: AppContext, d: date = TODAY) -> list[str]:
 
 def _shown(page: PlanPage, d: date = TODAY) -> list[str]:
     return [g.title for g in page.goals_of(d)]
+
+
+def _ai(ctx: AppContext) -> Caller:
+    """The AI app at the other end of the connector."""
+    ctx.settings.update(connector_enabled=True)
+    return Caller(ctx)
 
 
 def _toast_undo(ctx: AppContext) -> None:
@@ -333,6 +343,29 @@ def test_move_to_a_picked_date(ctx: AppContext) -> None:
     pump(3)
     assert ctx.repo.get_task(gid).plan_date == TODAY + timedelta(days=12)  # type: ignore[union-attr]
     assert page.goal_row(gid) is not None  # the chain grew up to that day
+
+
+def test_a_goal_deleted_in_up_next_is_gone_here_too(ctx: AppContext) -> None:
+    _add(ctx, "A")
+    b = _add(ctx, "B", at="10:10", fear="It breaks")
+    _add(ctx, "C")
+    win = win_of(ctx)
+    page = _page(ctx)
+    win.show_page("focus")
+    pump(3)
+    up = win.pages["focus"].idle_view.up_next  # type: ignore[attr-defined]
+    up.list.setFocus()
+    up.list.select_id(b)
+    before = ctx.repo.get_task(b)
+    key(up.list, Qt.Key.Key_Delete)
+    win.show_page("plan")
+    pump(3)
+    assert _shown(page) == _titles(ctx) == ["A", "C"]
+    assert ctx.goal_reminders is not None
+    ctx.clock.advance(11 * 60)  # type: ignore[attr-defined]
+    assert ctx.goal_reminders.check() == [] and ctx.goal_reminders.shown_ids() == []
+    _toast_undo(ctx)
+    assert _shown(page) == ["A", "B", "C"] and ctx.repo.get_task(b) == before
 
 
 def test_delete_and_undo_put_it_back_in_place(ctx: AppContext) -> None:

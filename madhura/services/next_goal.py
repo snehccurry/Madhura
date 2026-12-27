@@ -26,7 +26,7 @@ def next_goal(ctx: AppContext, session: Session | None = None) -> PlannedTask | 
     """
     today = ctx.today()
     try:
-        goals = [t for t in ctx.repo.tasks_for_date(today) if t.id not in ctx.deleting_goals]
+        goals = ctx.repo.tasks_for_date(today)
         if session is None:
             latest = ctx.repo.recent_sessions(1, include_abandoned=False)
             last = latest[0] if latest else None

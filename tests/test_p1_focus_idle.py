@@ -21,7 +21,7 @@ from madhura.ui.pages.focus.idle_view import (
     TodayCard,
     UpNextCard,
 )
-from test_p1_support import TODAY, add_session, advance, focus, key, no_summary, page_of, pump, show, win_of  # noqa: F401
+from test_p1_support import TODAY, add_session, advance, choose, focus, key, no_summary, page_of, pump, show, win_of  # noqa: F401
 
 
 def _idle(ctx: AppContext) -> IdleView:
@@ -386,41 +386,30 @@ def test_start_ignored_for_done_or_active(focus: AppContext) -> None:  # noqa: F
     assert up.start_task(b) is None  # already running
 
 
-def test_delete_with_undo_and_commit(focus: AppContext) -> None:  # noqa: F811
+def test_delete_and_undo_bring_back_the_whole_goal(focus: AppContext) -> None:  # noqa: F811
     repo = focus.repo
     a = repo.add_task("Keep", plan_date=TODAY)
-    b = repo.add_task("Remove me", plan_date=TODAY)
+    b = repo.add_task("Remove me", 40, "Work", plan_date=TODAY, fear="They leave", person="Riya", at="15:00")
+    c = repo.add_task("Last", plan_date=TODAY)
     focus.events.data_changed.emit("tasks")
     up, win = _up(focus), win_of(focus)
-    up.delete_task(b)
-    assert [t.id for t in up.tasks()] == [a]
-    assert repo.get_task(b) is not None  # not deleted until the toast goes
+    before = repo.tasks_for_date(TODAY)
+    up.list.setFocus()
+    up.list.select_id(b)
+    key(up.list, Qt.Key.Key_Delete)
+    assert [t.id for t in up.tasks()] == [a, c] and up.list.selected_id() == c
+    assert repo.get_task(b) is None  # gone for every page, reminder and AI app at once
     assert win.toasts.text().startswith("Deleted") and win.toasts.action_text() == "Undo"
     win.toasts.trigger_action()
-    assert [t.id for t in up.tasks()] == [a, b] and repo.get_task(b) is not None
+    assert repo.tasks_for_date(TODAY) == before and up.list.selected_id() == b
     up.delete_task(b)
-    win.flush_toasts()  # quit / expiry commits
-    assert repo.get_task(b) is None
-    assert [t.id for t in up.tasks()] == [a]
-
-
-def test_delete_key_and_replacement_toast_commits(focus: AppContext) -> None:  # noqa: F811
-    repo = focus.repo
-    a = repo.add_task("One", plan_date=TODAY)
-    b = repo.add_task("Two", plan_date=TODAY)
-    focus.events.data_changed.emit("tasks")
-    up, win = _up(focus), win_of(focus)
-    up.list.setFocus()
-    up.list.select_id(a)
-    key(up.list, Qt.Key.Key_Delete)
-    assert repo.get_task(a) is not None and up.list.selected_id() == b
-    win.show_toast("Something else")  # replaces the undo toast → commit
-    assert repo.get_task(a) is None
+    win.flush_toasts()
+    assert repo.get_task(b) is None and [t.id for t in up.tasks()] == [a, c]
 
 
 def test_held_delete_key_deletes_one_task(focus: AppContext) -> None:  # noqa: F811
-    """Auto-repeat of a held Delete / Backspace is ignored (each repeat would commit the
-    previous delete by replacing its undo toast)."""
+    """Auto-repeat of a held Delete / Backspace is ignored (each repeat would delete one more and
+    replace the undo toast of the one before)."""
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QKeyEvent
 
@@ -437,7 +426,8 @@ def test_held_delete_key_deletes_one_task(focus: AppContext) -> None:  # noqa: F
     for k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
         QApplication.sendEvent(up.list, QKeyEvent(QEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier, "", True))
     assert [t.id for t in up.tasks()] == [b, c] and up.list.selected_id() == b
-    assert repo.get_task(a) is not None  # still undoable
+    win_of(focus).toasts.trigger_action()
+    assert [t.id for t in repo.tasks_for_date(TODAY)] == [a, b, c]
 
 
 def test_keyboard_selection_is_described_for_assistive_tech(focus: AppContext) -> None:  # noqa: F811
@@ -561,7 +551,7 @@ def test_row_menu_actions(focus: AppContext) -> None:  # noqa: F811
     menu = up.open_menu(b)
     assert [act.text() for act in menu.actions() if not act.isSeparator()] == ["Edit", "Delete"]
     next(act for act in menu.actions() if act.text() == "Delete").trigger()
-    assert b in up.pending_deletes()
+    assert repo.get_task(b) is None
     menu.close()
 
 
