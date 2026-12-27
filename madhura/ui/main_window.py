@@ -342,9 +342,10 @@ class MainWindow(QMainWindow):
     def _on_event_toast(self, text: str, kind: str) -> None:
         self.toasts.show(text, kind, wait=True)
 
-    def flush_toasts(self) -> None:
-        """Expire the visible toast now (commits pending undo-deletes; used on quit)."""
-        self.toasts.flush()
+    def flush_toasts(self) -> list[str]:
+        """Expire the visible toast now (commits pending undo-deletes; used on quit). Returns the notes
+        with the user's own words that nobody has seen yet."""
+        return self.toasts.flush()
 
     def set_nudge_banner(self, visible: bool) -> None:
         """Forward to ``FocusPage.set_nudge_banner`` when the page has it."""

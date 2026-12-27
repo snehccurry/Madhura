@@ -60,6 +60,8 @@ DAY_CHECK_MS = 60_000
 TRAY_RETRY_MS = 1_000
 TRAY_RETRY_COUNT = 10
 RECOVERED_FROM_KEY = "recovered_from"
+#: kv: notes with the user's own words that were still waiting for the window when Madhura closed.
+UNSEEN_WORDS_KEY = "unseen_words"
 
 
 # =========================================================================== helpers
@@ -373,6 +375,7 @@ def after_show(ctx: AppContext) -> None:
             duration_ms=10_000,
         )
         ctx.repo.kv_set(RECOVERED_FROM_KEY, None)
+    _show_unseen_words(ctx)
     if not ctx.settings.get("onboarded"):
         try:
             from madhura.ui.overlays.onboarding import OnboardingSheet
@@ -388,6 +391,19 @@ def after_show(ctx: AppContext) -> None:
         log.exception("Could not show the pending session summary")
 
 
+def _show_unseen_words(ctx: AppContext) -> None:
+    """The kv entry stays until :func:`flush_data` writes what is unseen then, so a crash loses nothing."""
+    from madhura.ui.widgets.toast import WORDS
+
+    try:
+        unseen = ctx.repo.kv_get(UNSEEN_WORDS_KEY)
+    except sqlite3.Error:
+        log.exception("Could not read the notes nobody has seen")
+        return
+    for text in unseen if isinstance(unseen, list) else ():
+        ctx.events.toast.emit(str(text), WORDS)
+
+
 # =========================================================================== quit
 
 
@@ -396,7 +412,9 @@ def flush_data(ctx: AppContext) -> None:
     window = ctx.window
     if window is not None and hasattr(window, "flush_toasts"):
         try:
-            window.flush_toasts()
+            unseen = window.flush_toasts()
+            if not ctx.repo.closed:
+                ctx.repo.kv_set(UNSEEN_WORDS_KEY, unseen or None)
         except Exception:  # noqa: BLE001 - undo callbacks are feature code; keep flushing the rest
             log.exception("Flushing toasts failed")
     if not ctx.repo.closed:

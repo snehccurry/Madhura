@@ -38,6 +38,7 @@ _MS_PER_CHAR = 50  # a long text stays long enough to read
 
 #: An action with this label is an undo: besides the click it runs on Ctrl+Z (⌘Z) while it shows.
 UNDO_TEXT = "Undo"
+_CANCELLED_QUIT_MS = 5000  # logging off was cancelled when Madhura still runs this long after flush()
 _MAX_WAITING = 3
 
 _KIND_ICONS = {"success": "check_circle", "warning": "alert", "error": "alert", "danger": "alert"}
@@ -356,13 +357,22 @@ class ToastHost(QObject):
             self._end(expired=True, animate=True)
             self._show_waiting()
 
-    def flush(self) -> None:
-        """Expire the current toast synchronously (e.g. on quit, to commit undo-deletes)."""
-        waiting, self._waiting = self._waiting, []
-        for item in waiting:
+    def flush(self) -> list[str]:
+        """Expire the current toast synchronously (e.g. on quit, to commit undo-deletes), and drop the
+        plain news. Notes of kind :data:`WORDS` that nobody has seen yet stay (logging off can still
+        be cancelled); their texts are returned, to be shown after the next start."""
+        plain = [item for item in self._waiting if item[2] != WORDS]
+        self._waiting = [item for item in self._waiting if item[2] == WORDS]
+        for item in plain:
             self.expired.emit(item[0])
+        unseen = [item[1] for item in self._waiting]
+        if self._words is not None and self._held:
+            return [self._words[1], *unseen]
         if self._current is not None:
             self._end(expired=True, animate=False)
+        if unseen:
+            QTimer.singleShot(_CANCELLED_QUIT_MS, self, self._show_waiting)  # still running: their turn
+        return unseen
 
     # ------------------------------------------------------------------ internals
     def _rest_pos(self) -> QPoint:
