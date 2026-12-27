@@ -17,11 +17,10 @@ from test_p1_support import TODAY, advance, choose, focus, key, no_summary, page
 from test_shell_support import dispose_shell, make_shell
 
 from madhura.context import AppContext
-from madhura.ui.overlays.goal_reminder_popup import GoalReminderPopup
 from madhura.ui.overlays.nudge_popup import NudgePopup
 from madhura.ui.overlays.session_complete import CompletionPanel
-from madhura.ui.overlays.strict_nudge import StrictNudgeOverlay
 from madhura.ui.pages.focus.idle_view import PlanCard, UpNextCard
+from madhura.ui.tray import Tray
 
 WORDS = "The client leaves"
 NEXT = TODAY + timedelta(days=1)
@@ -123,7 +122,19 @@ def _panel(ctx: AppContext, act: str) -> None:
     getattr(CompletionPanel(ctx, session.id), act)()
 
 
-#: Every way a session can start, given the goal on the plan card and another one.
+def _carry_on(ctx: AppContext) -> None:
+    assert ctx.nudges is not None
+    ctx.nudges._continue(ctx.repo.recent_sessions(1)[0].id)  # noqa: SLF001
+
+
+def _next_block(ctx: AppContext) -> None:
+    _break_picker(ctx)
+    pump()
+    key(page_of(ctx).active_view.next_field.line_edit, Qt.Key.Key_Return)
+
+
+#: Every way a session can start, given the goal on the plan card and another one. (The tray's "Start
+#: focus…" only opens the card, see below.)
 SESSIONS: dict[str, Callable[[AppContext, int, int], object]] = {
     "Up next: Start on the same goal": lambda c, a, b: _up(c).row_for(a).start_button.click(),  # type: ignore[union-attr]
     "Up next: Enter on the same goal": lambda c, a, b: _row_enter(c, a),
@@ -133,8 +144,10 @@ SESSIONS: dict[str, Callable[[AppContext, int, int], object]] = {
     "the nudge": lambda c, a, b: NudgePopup(c, c.nudges).primary_button.click(),
     "the nudge in the window": lambda c, a, b: _banner(c).nudge_banner.action_buttons()[0].click(),
     "the strict nudge": lambda c, a, b: _strict(c, lambda n: n.strict_lock_in("Client call", 25)),
+    "the nudge: carry on with the last block": lambda c, a, b: _carry_on(c),
     "a goal reminder": lambda c, a, b: _reminder(c, a),
     "a goal reminder of another goal": lambda c, a, b: _reminder(c, b),
+    "a break: Enter in Next block": lambda c, a, b: _next_block(c),
     "the summary: Start next": lambda c, a, b: _panel(c, "start_next"),
     "the summary: Keep going": lambda c, a, b: _panel(c, "keep_going"),
     "an AI app: the same goal": lambda c, a, b: _ai(c, "start_focus", goal_id=a),
@@ -225,6 +238,27 @@ def test_words_without_a_goal_stay_when_the_break_names_the_next_block(ready: Ap
     assert (card.task_field.text(), card.fear_field.text()) == (title, "Bob is angry")
     _shortcut(ready, "Ctrl+2")
     assert _fear(ready, client) == "They wait"
+
+
+@pytest.mark.parametrize("words_for", ["a goal", "no goal"])
+def test_words_survive_the_tray(ready: AppContext, words_for: str) -> None:
+    """The window is closed to the tray, and "Start focus…" there opens the card again."""
+    client, card = _add(ready, "Client call"), _card(ready)
+    title = "Client call" if words_for == "a goal" else "Email Bob"
+    if words_for == "no goal":
+        card.task_field.line_edit.selectAll()
+        QTest.keyClicks(card.task_field.line_edit, title)
+    _type_words(ready)
+    win_of(ready).hide_main()
+    pump()
+    assert _fear(ready, client) == (WORDS if words_for == "a goal" else None)
+    tray = Tray(ready)
+    tray.action("start").trigger()
+    pump()
+    assert (card.task_field.text(), card.fear_field.text()) == (title, WORDS)
+    key(card.task_field.line_edit, Qt.Key.Key_Return)
+    assert (ready.engine.task, ready.engine.fear) == (title, WORDS)
+    tray.hide()
 
 
 @pytest.mark.parametrize("way", OWN)
