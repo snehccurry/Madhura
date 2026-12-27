@@ -40,6 +40,10 @@ _MS_PER_CHAR = 50  # a long text stays long enough to read
 UNDO_TEXT = "Undo"
 _CANCELLED_QUIT_MS = 5000  # logging off was cancelled when Madhura still runs this long after flush()
 _MAX_WAITING = 3
+_READ_MS = 1000  # a note that was on screen for less has not been read
+
+#: What :meth:`ToastHost._present` needs: token, text, kind, action text, action, duration.
+_Note = tuple[int, str, str, str | None, Callable[[], object] | None, int]
 
 _KIND_ICONS = {"success": "check_circle", "warning": "alert", "error": "alert", "danger": "alert"}
 
@@ -233,8 +237,9 @@ class ToastHost(QObject):
         self._token = 0
         self._current: int | None = None
         self._callback: Callable[[], object] | None = None
-        self._waiting: list[tuple[int, str, str, int]] = []  # (token, text, kind, duration)
-        self._words: tuple[int, str, str, int] | None = None  # the current one, when it is of kind WORDS
+        self._waiting: list[_Note] = []
+        self._words: _Note | None = None  # the current one, when it is of kind WORDS
+        self._on_screen = QElapsedTimer()  # since the current one could first be read
         self._anim: QPropertyAnimation | None = None
         self._undo_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Undo), parent_window)
         self._undo_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -263,7 +268,7 @@ class ToastHost(QObject):
         token = self._token
         duration_ms = max(int(duration_ms), len(text) * _MS_PER_CHAR)
         if wait and self._current is not None:
-            self._waiting.append((token, text, kind, duration_ms))
+            self._waiting.append((token, text, kind, action_text, on_action, duration_ms))
             plain = [item for item in self._waiting if item[2] != WORDS]
             for item in plain[:-_MAX_WAITING]:
                 self._waiting.remove(item)
@@ -287,7 +292,7 @@ class ToastHost(QObject):
         duration_ms: int,
     ) -> None:
         self._current = token
-        self._words = (token, text, kind, duration_ms) if kind == WORDS else None
+        self._words = (token, text, kind, action_text, on_action, duration_ms) if kind == WORDS else None
         self._callback = on_action
         undo = bool(action_text == UNDO_TEXT and on_action is not None)
         w = self._widget
@@ -299,14 +304,14 @@ class ToastHost(QObject):
         self._animate_to(self._rest_pos(), fade_in=True)
         self._remaining = max(1000, int(duration_ms))
         self._held = not self.window_on_screen()
+        self._on_screen.invalidate()
         if not self._held:
             self._start_countdown()
 
     def _show_waiting(self) -> None:
         """Show what waited for the toast that just went."""
         if self._waiting and self._current is None:
-            token, text, kind, duration_ms = self._waiting.pop(0)
-            self._present(token, text, kind, None, None, duration_ms)
+            self._present(*self._waiting.pop(0))
 
     def window_on_screen(self) -> bool:
         """True while the host window is shown and not minimized."""
@@ -366,7 +371,7 @@ class ToastHost(QObject):
         for item in plain:
             self.expired.emit(item[0])
         unseen = [item[1] for item in self._waiting]
-        if self._words is not None and self._held:
+        if self._words is not None and (self._held or self._on_screen.elapsed() < _READ_MS):
             return [self._words[1], *unseen]
         if self._current is not None:
             self._end(expired=True, animate=False)
@@ -437,6 +442,8 @@ class ToastHost(QObject):
 
     def _start_countdown(self) -> None:
         self._clock.start()
+        if not self._on_screen.isValid():
+            self._on_screen.start()
         self._timer.start(self._remaining)
 
     def _release_held(self) -> None:

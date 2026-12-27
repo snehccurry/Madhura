@@ -335,9 +335,11 @@ class MainWindow(QMainWindow):
         action_text: str | None = None,
         on_action: Callable[[], object] | None = None,
         duration_ms: int = 4000,
+        *,
+        wait: bool = False,
     ) -> int:
         """Show a toast; returns its token (see :class:`ToastHost`)."""
-        return self.toasts.show(text, kind, action_text, on_action, duration_ms)
+        return self.toasts.show(text, kind, action_text, on_action, duration_ms, wait=wait)
 
     def _on_event_toast(self, text: str, kind: str) -> None:
         self.toasts.show(text, kind, wait=True)

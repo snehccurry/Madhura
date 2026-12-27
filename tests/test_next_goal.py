@@ -375,18 +375,18 @@ def test_an_ai_app_can_put_a_goal_first(day: AppContext) -> None:
     assert _offered(day) == "A"
 
 
-def test_an_ai_app_that_reorders_goals_only_touches_those_that_move(day: AppContext) -> None:
+def test_after_an_ai_app_orders_goals_they_follow_from_the_one_that_moved(day: AppContext) -> None:
     a, b, c, d = _plan(day, "A B C D")
     _work_on(day, b).done_button.click()
     assert _offered(day) == "C"
     day.settings.update(connector_enabled=True)
     ai = Caller(day)
     ai("order_goals", ids=[a, b, d, c])
-    assert _offered(day) == "D"  # and not A, which nobody touched
+    assert _offered(day) == "D"  # and not A, which stays above them
     ai("order_goals", ids=[c, a, b, d])
     assert _offered(day) == "C"
     _work_on(day, c).done_button.click()
-    assert _offered(day) == "D"  # A is still a skipped one
+    assert _offered(day) == "A"  # that is the order it was given
 
 
 @pytest.mark.parametrize("then", ["done", "Start next", "a break"])

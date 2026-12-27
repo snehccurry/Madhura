@@ -163,17 +163,43 @@ def test_a_block_ended_early_skips_once_its_goal_is_ticked_off(repo: Repository)
     assert repo.skipped_goals() == {a}  # kept when another block follows
 
 
-def test_reordering_brings_back_only_the_goals_that_move(repo: Repository) -> None:
+def test_reordering_brings_back_the_goals_from_the_one_that_moves(repo: Repository) -> None:
     a, b, c, d, e = (repo.add_task(t, plan_date=DAY) for t in "ABCDE")
     _block(repo, d)
     repo.set_task_done(d, True)
     repo.reorder_tasks([a, b, e, c, d])
-    assert repo.skipped_goals() == {a, b, c}  # only E moved
-    repo.reorder_tasks([b, a, e, c, d])
-    assert repo.skipped_goals() == {a, c}
+    assert repo.skipped_goals() == {a, b}  # E moved, and on from there C is below it
     other = [repo.add_task(t, plan_date=NEXT) for t in "XY"]
     repo.reorder_tasks(other[::-1])
-    assert repo.skipped_goals() == {a, c}  # another day
+    assert repo.skipped_goals() == {a, b}  # another day
+    repo.reorder_tasks([b, a, e, c, d])
+    assert repo.skipped_goals() == set()
+
+
+def test_abandoning_a_block_on_a_skipped_goal_leaves_everything_as_it_was(repo: Repository) -> None:
+    """Started by mistake: the goals above are still skipped."""
+    a, b, c, d = (repo.add_task(t, plan_date=DAY) for t in "ABCD")
+    _block(repo, c)
+    repo.set_task_done(c, True)
+    assert repo.skipped_goals() == {a, b}
+    _block(repo, a, "abandoned")
+    assert repo.skipped_goals() == {a, b}
+    short = repo.create_session("A", None, a, datetime(2026, 10, 14, 9), 1500)
+    repo.delete_session(short)  # under a minute
+    assert repo.skipped_goals() == {a, b}
+    _block(repo, a)
+    assert repo.skipped_goals() == set()
+    repo.delete_session(repo.recent_sessions(1)[0].id)  # deleted later on: the work was done
+    assert repo.skipped_goals() == set() and d
+
+
+def test_deleting_the_goal_that_was_finished_early_keeps_the_place(repo: Repository) -> None:
+    a, b, c = (repo.add_task(t, plan_date=DAY) for t in "ABC")
+    _block(repo, b, "ended_early")
+    repo.set_task_done(b, True)
+    assert repo.skipped_goals() == {a}
+    repo.delete_task(b)
+    assert repo.skipped_goals() == {a} and c
 
 
 @pytest.mark.parametrize(("outcome", "after"), [("completed", "B"), ("ended_early", ""), ("abandoned", "")])

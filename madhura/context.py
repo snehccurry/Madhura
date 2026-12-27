@@ -119,8 +119,10 @@ class WindowController(Protocol):
         action_text: str | None = None,
         on_action: Callable[[], object] | None = None,
         duration_ms: int = 4000,
+        *,
+        wait: bool = False,
     ) -> Any:
-        """Show a toast at the bottom of the window."""
+        """Show a toast at the bottom of the window; with *wait*, after the one that is there."""
         ...
 
     def set_nudge_banner(self, visible: bool) -> None:
@@ -281,6 +283,8 @@ class FakeWindowController:
         action_text: str | None = None,
         on_action: Callable[[], object] | None = None,
         duration_ms: int = 4000,
+        *,
+        wait: bool = False,
     ) -> int:
         self._record("show_toast", text, kind=kind, action_text=action_text, duration_ms=duration_ms)
         self.toasts.append((text, kind, action_text))

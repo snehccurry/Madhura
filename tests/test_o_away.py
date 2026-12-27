@@ -550,3 +550,43 @@ def test_abandoning_a_session_paused_in_the_morning_asks_nothing(octx: AppContex
     idle.touch()
     octx.away.check()
     assert octx.away.panel is None
+
+
+def test_a_pause_is_not_time_away(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    """An AI app pauses the session while the user is out, and lets it run again later."""
+    engine = octx.engine
+    sid = engine.start("Write", 90)
+    work(octx, idle, 20 * 60)
+    advance(octx, 10 * 60, 5)
+    engine.pause()
+    advance(octx, 40 * 60, 5)
+    engine.resume()
+    advance(octx, 10 * 60, 5)
+    idle.touch()
+    octx.away.check()
+    assert octx.away.panel is not None and octx.away.panel.seconds() == pytest.approx(10 * 60, abs=6)
+    octx.away.panel.remove()
+    engine.finish()
+    assert octx.repo.get_session(sid).focused_seconds >= 20 * 60  # the real work is still there
+
+
+def test_a_session_deleted_just_before_remove_takes_nothing_else_with_it(
+    octx: AppContext, idle: Idle, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """This morning's part was deleted in Insights and its Undo note is still there."""
+    engine = octx.engine
+    evening = engine.start("Write", 60)
+    work(octx, idle, 10 * 60)
+    advance(octx, 30 * 60, 5)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    morning = engine.session_id
+    advance(octx, 25 * 60, 5)
+    idle.touch()
+    octx.away.check()
+    panel = octx.away.panel
+    assert panel is not None and str(engine.state) == "idle" and morning != evening
+    monkeypatch.setattr(octx.window, "flush_toasts", lambda: octx.repo.delete_session(morning), raising=False)
+    panel.remove()
+    assert octx.repo.get_session(morning) is None
+    assert octx.repo.get_session(evening).focused_seconds == pytest.approx(10 * 60, abs=6)

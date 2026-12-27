@@ -48,7 +48,8 @@ RECOVERED_FROM_KEY = "recovered_from"
 #: The highest id of a deleted task (see ``Repository._new_task_id``).
 _LAST_DELETED_TASK = "last_deleted_task"
 #: The goals of a day that were skipped, see ``Repository.skipped_goals``: ``{"date": day, "ids": [...],
-#: "block": id, "passed": [...]}``, the last two for the session started last and the goals above its own.
+#: "block": id, "passed": [...], "back": [...]}``. The last three are about the session started last: its
+#: id, the goals above its own, and the skipped ones that count again because of it.
 _SKIPPED_GOALS = "skipped_goals"
 
 _SESSION_FIELDS = {
@@ -329,12 +330,13 @@ class Repository:
                 (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds)), clean_fear(fear)),
             )
             session_id = int(cur.lastrowid)  # type: ignore[arg-type]
-            skips, goals = self._skips(), self.tasks_for_date(self._today())
+            skips, goals, back = self._skips(), self.tasks_for_date(self._today()), set()
             skips["ids"] |= self._passed_early(skips)
             if planned_task_id in skips["ids"]:  # the user went back up: on from there, the goals below count again
                 day = [g.id for g in goals]
-                skips["ids"] -= set(day[day.index(planned_task_id) :]) if planned_task_id in day else {planned_task_id}
-            self._save_skips(skips | {"block": session_id, "passed": chain.open_above(goals, planned_task_id)})
+                back = skips["ids"] & (set(day[day.index(planned_task_id) :]) if planned_task_id in day else {planned_task_id})
+                skips["ids"] -= back
+            self._save_skips(skips | {"block": session_id, "passed": chain.open_above(goals, planned_task_id), "back": back})
         return session_id
 
     def update_session(self, session_id: int, **fields: Any) -> None:
@@ -352,6 +354,8 @@ class Repository:
             self._update("sessions", _SESSION_FIELDS, session_id, fields)
             if fields.get("outcome") in COUNTED_OUTCOMES:
                 self._note_worked_on(session_id)
+            elif fields.get("outcome") == Outcome.ABANDONED:
+                self._note_discarded(session_id)
 
     def fear_for_title(self, title: str) -> str | None:
         """The user's own words from the last session called *title* (None when that had none)."""
@@ -368,7 +372,9 @@ class Repository:
 
     def delete_session(self, session_id: int) -> None:
         """Delete a session (its check-ins cascade; captures keep their text with session_id NULL)."""
-        self._exec("DELETE FROM sessions WHERE id = ?", (int(session_id),))
+        with self.transaction():
+            self._note_discarded(session_id)
+            self._exec("DELETE FROM sessions WHERE id = ?", (int(session_id),))
 
     def merge_session(self, session_id: int, into_id: int) -> None:
         """Delete a session after giving its check-ins and captures to session *into_id*."""
@@ -646,6 +652,8 @@ class Repository:
     def delete_task(self, task_id: int) -> None:
         """Delete a task. Its id is never given to another one."""
         with self.transaction():
+            skips = self._skips()
+            self._save_skips(skips | {"ids": skips["ids"] | self._passed_early(skips)})  # asks for the goal
             gone = self._exec("DELETE FROM tasks WHERE id = ?", (int(task_id),)).rowcount
             if gone and int(task_id) > int(self.kv_get(_LAST_DELETED_TASK) or 0):
                 self.kv_set(_LAST_DELETED_TASK, int(task_id))
@@ -732,8 +740,8 @@ class Repository:
         return got
 
     def reorder_tasks(self, ids: Sequence[int]) -> None:
-        """Set positions 0..n-1 following *ids*. Goals that move among the unfinished ones aren't skipped
-        any more; when the order was like that already, its first goal is the one wanted next."""
+        """Set positions 0..n-1 following *ids*. An unfinished goal that moves isn't skipped any more, nor
+        are those below it; when the order was like that already, its first goal is the one wanted next."""
         with self.transaction():
             before = self._open_today()
             for position, task_id in enumerate(ids):
@@ -742,7 +750,9 @@ class Repository:
                 after = self._open_today()
                 same = SequenceMatcher(None, before, after, autojunk=False).get_matching_blocks()
                 kept = {i for m in same for i in after[m.b : m.b + m.size]}
-                self.set_skipped(after[:1] if after == before else set(after) - kept, False)
+                moved = [i for i, task_id in enumerate(after) if task_id not in kept]
+                # what comes below a goal that moved comes after it in the new order, skipped before or not
+                self.set_skipped(after[moved[0] :] if moved else after[:1], False)
 
     def _open_today(self) -> list[int]:
         return [t.id for t in self.tasks_for_date(self._today()) if not t.done]
@@ -777,6 +787,7 @@ class Repository:
         else:
             skips["ids"] -= ids
             skips["passed"] -= ids
+            skips["back"] -= ids
         self._save_skips(skips)
 
     def _note_worked_on(self, session_id: int) -> None:
@@ -787,19 +798,28 @@ class Repository:
             return
         self.set_skipped([session.planned_task_id], False)
         skips = self._skips()
+        if skips["block"] == session_id:
+            self._save_skips(skips | {"back": set()})
         if session.outcome == Outcome.COMPLETED and skips["block"] == session_id:
             self.set_skipped(skips["passed"] & chain.open_above(self.tasks_for_date(today), session.planned_task_id), True)
+
+    def _note_discarded(self, session_id: int) -> None:
+        """A block was abandoned: what was skipped before it is skipped again."""
+        skips = self._skips()
+        if skips["block"] == session_id:
+            self._save_skips(skips | {"ids": skips["ids"] | skips["back"], "back": set(), "passed": set()})
 
     def _skips(self) -> dict[str, Any]:
         """What :data:`_SKIPPED_GOALS` holds for today."""
         saved, today = self.kv_get(_SKIPPED_GOALS), to_date_str(self._today())
         if not isinstance(saved, dict) or saved.get("date") != today:
             saved = {}
-        return {"date": today, "ids": set(saved.get("ids", ())), "block": saved.get("block"), "passed": set(saved.get("passed", ()))}
+        sets = {key: set(saved.get(key, ())) for key in ("ids", "passed", "back")}
+        return {"date": today, "block": saved.get("block"), **sets}
 
     def _save_skips(self, skips: dict[str, Any]) -> None:
         if skips != self._skips():
-            self.kv_set(_SKIPPED_GOALS, skips | {"ids": sorted(skips["ids"]), "passed": sorted(skips["passed"])})
+            self.kv_set(_SKIPPED_GOALS, skips | {key: sorted(skips[key]) for key in ("ids", "passed", "back")})
 
     # ================================================================== habits
 

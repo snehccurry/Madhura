@@ -18,6 +18,7 @@ from madhura.core.days import logical_date
 from madhura.core.models import Outcome, Session, clean_fear
 from madhura.core.streaks import day_streak
 from madhura.core.timefmt import fmt_duration
+from madhura.ui.widgets.toast import UNDO_TEXT, WORDS
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -32,6 +33,7 @@ __all__ = [
     "session_caption",
     "today_sessions",
     "goal_streak",
+    "quote",
     "save_words",
     "UndoQueue",
 ]
@@ -40,7 +42,8 @@ log = logging.getLogger(__name__)
 
 #: How far back the goal streak looks (days).
 STREAK_LOOKBACK_DAYS = 120
-#: kv: words on the plan card that have no goal to be saved to, with the block they are for.
+#: kv: list of words that have no goal to be saved to, each with the block they are for. The plan card
+#: shows the first.
 UNSAVED_WORDS_KEY = "plan_card_words"
 
 
@@ -112,18 +115,46 @@ def goal_streak(ctx: AppContext, today: date | None = None) -> tuple[int, int]:
     return day_streak(goal_dates(totals, goal_seconds), today, int(ctx.settings.get("work_days")))
 
 
-def save_words(ctx: AppContext, goal_id: int, words: str) -> bool:
+def save_words(ctx: AppContext, goal_id: int, words: str, *, entered: bool = False) -> bool:
     """Save what the user typed under "What if I don't?" to its goal, and to the session on that goal
-    if one has just started. False when the goal is gone."""
-    goal, engine, fear = ctx.repo.get_task(goal_id), ctx.engine, clean_fear(words)
+    if one has just started. False when the goal is gone.
+
+    *entered* means the user confirmed them (Enter, Save). Otherwise something came in between, perhaps
+    in the middle of a sentence: an empty field then removes nothing, and when the goal had other words
+    a note shows those, with Undo."""
+    goal, fear = ctx.repo.get_task(goal_id), clean_fear(words)
     if goal is None:
         return False
-    if fear != goal.fear:
-        ctx.repo.update_task(goal.id, fear=fear)
-        if engine.is_active and engine.planned_task_id == goal.id:
-            engine.set_fear(fear)
-    ctx.events.data_changed.emit("tasks")
+    before = goal.fear
+    if fear == before or (fear is None and not entered):
+        ctx.events.data_changed.emit("tasks")
+        return True
+    _put_words(ctx, goal.id, fear)
+    if before is not None and not entered and ctx.window is not None:
+
+        def undo() -> None:
+            now = ctx.repo.get_task(goal.id)
+            if now is not None and now.fear == fear:  # not when they were written anew meanwhile
+                _put_words(ctx, goal.id, before)
+
+        text = f"New words saved for {quote(goal.title)}. Before: “{before}”"
+        ctx.window.show_toast(text, WORDS, UNDO_TEXT, undo, wait=True)
     return True
+
+
+def _put_words(ctx: AppContext, goal_id: int, fear: str | None) -> None:
+    ctx.repo.update_task(goal_id, fear=fear)
+    if ctx.engine.is_active and ctx.engine.planned_task_id == goal_id:
+        ctx.engine.set_fear(fear)
+    ctx.events.data_changed.emit("tasks")
+
+
+def quote(text: str, limit: int = 40) -> str:
+    """*text* in quotes, shortened."""
+    text = text.strip()
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return f"‘{text}’"
 
 
 # =========================================================================== undo queue
@@ -147,7 +178,7 @@ class UndoQueue(QObject):
     after the toast duration via a timer. :meth:`flush` commits everything still pending.
     """
 
-    UNDO_TEXT = "Undo"
+    UNDO_TEXT = UNDO_TEXT
 
     def __init__(self, ctx: AppContext, parent: QObject | None = None) -> None:
         super().__init__(parent)

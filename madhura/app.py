@@ -421,6 +421,11 @@ def _show_unseen_words(ctx: AppContext) -> None:
 def flush_data(ctx: AppContext) -> None:
     """Persist everything now without closing (``commitDataRequest``; never cancels)."""
     window = ctx.window
+    if not ctx.repo.closed:
+        try:
+            _save_typed_words(window)  # before the toasts: it can leave a note
+        except Exception:  # noqa: BLE001 - feature code; keep flushing the rest
+            log.exception("Saving the words typed under What if I don't? failed")
     if window is not None and hasattr(window, "flush_toasts"):
         try:
             unseen = window.flush_toasts()
@@ -429,10 +434,6 @@ def flush_data(ctx: AppContext) -> None:
         except Exception:  # noqa: BLE001 - undo callbacks are feature code; keep flushing the rest
             log.exception("Flushing toasts failed")
     if not ctx.repo.closed:
-        try:
-            _save_typed_words(window)
-        except Exception:  # noqa: BLE001 - feature code; keep flushing the rest
-            log.exception("Saving the words typed under What if I don't? failed")
         try:
             # Notes typed in an open "Session complete" sheet; the sheet itself comes back on
             # the next launch (kv pending_complete) for "Mark done" to be confirmed.

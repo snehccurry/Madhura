@@ -286,7 +286,7 @@ abandoned or if the time that completed them is removed),
 `goal_reminder_later` (goals put off with "10 min later", with how often),
 `last_deleted_task` (so a new goal never gets the id of a deleted one),
 `skipped_goals` (today's goals that were skipped, see *What is next*),
-`plan_card_words` (words on the plan card that have no goal, see *"What if I don't?"*),
+`plan_card_words` (words that have no goal to be saved to, see *"What if I don't?"*),
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
 `insights_range`, `tray_hint_shown`, `unseen_words`, `recovered_from`.
 
@@ -376,12 +376,22 @@ other modes, so it never fires while you present, are away, or outside your work
 path invents, suggests or changes a text: a session only reuses the words written for the same
 goal or title (`repo.fear_for_title`).
 
-What the user types on the Focus page is never lost. Words typed for a goal are saved to it as soon as
-the focus leaves the plan card, the *Up next* field closes, or the page gives way to a session, a break
-or another page (`IdleView.leave()`), whatever started it; a session that has just started on that goal
-gets them too. Only <kbd>Esc</kbd> throws them away. Words without a goal stay on the plan card until a
-block starts from there, also over a restart (kv `plan_card_words`). `flush_data()` does the same when
-Madhura quits, and for an open goal form.
+What the user types on the Focus page is never lost, and never replaces what they wrote before without a
+way back:
+
+- Words typed for a goal are saved to it when the *Up next* field closes, or when the page gives way to a
+  session, a break or another page (`IdleView.leave()`), whatever started it. A session that has just
+  started on that goal gets them too. Only <kbd>Esc</kbd> throws them away.
+- That can happen in the middle of a sentence. So unless the user confirmed the words (<kbd>Enter</kbd>,
+  *Save*, *Lock in*), an empty field removes nothing, and when other words are replaced a note shows them,
+  with *Undo* (`save_words()` in `_idle_helpers.py`).
+- While the user is busy on the plan card nothing is saved to the goal there: the words can be for a title
+  they type next. When that goal is finished or moved elsewhere meanwhile, the card waits until the cursor
+  leaves the field.
+- Words without a goal stay with their title until a block starts from the card, also over a restart (kv
+  `plan_card_words`). When the break's *Next block* needs the card, they wait and come back after it.
+
+`flush_data()` does the same when Madhura quits, and for an open goal form.
 
 ## The connector (Claude, Codex)
 
@@ -467,10 +477,10 @@ goal of today**, with these exceptions:
 - **Skipped goals are passed over.** While a block runs, the unfinished goals that were above its goal
   when it began count as skipped, and when it is completed, or ended early with its goal ticked off, they
   stay that for the rest of the day (`Repository.skipped_goals()`). Moving such a goal, giving it another
-  time or working on it ends that; working on it also brings back the skipped goals below it. When an AI
-  app puts the goals in order, only those that really move count again (or the first one, when the order
-  was like that already). A goal that is added or moved to the top is simply the first one. When only
-  skipped goals are left, the first of them is next.
+  time or working on it ends that; working on it also brings back the skipped goals below it, unless the
+  block is abandoned. When an AI app puts the goals in order, those that really move count again, and the
+  ones below them (or the first one, when the order was like that already). A goal that is added or moved
+  to the top is simply the first one. When only skipped goals are left, the first of them is next.
 - **The goal just finished is not offered in its own summary**, nor anywhere else until the summary is
   answered, because *Mark done* is ticked there. Left unticked, the goal needs another block and is
   offered again.

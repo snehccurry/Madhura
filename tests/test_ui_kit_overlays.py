@@ -844,6 +844,8 @@ def test_flush_hands_back_the_words_nobody_has_seen(qtbot, monkeypatch) -> None:
     assert host.flush() == host.flush() == ["Claude saved “1”"] and expired == [plain, shown]
     qtbot.waitUntil(host.is_showing, timeout=2000)  # logging off was cancelled: it still gets its turn
     assert host.text() == "Claude saved “1”" and first not in expired
+    assert host.flush() == ["Claude saved “1”"]  # it has only just appeared
+    monkeypatch.setattr("madhura.ui.widgets.toast._READ_MS", 0)
     assert host.flush() == [] and not host.is_showing()  # on screen: seen
     win.hide()
     host.show("Claude saved “2”", WORDS, wait=True)

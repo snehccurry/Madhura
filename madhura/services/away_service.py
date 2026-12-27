@@ -264,6 +264,10 @@ class AwayService(QObject):
 
     # ------------------------------------------------------------------ removing time
     def _remove_parts(self) -> float:
+        # A session deleted in Insights goes for good with its Undo note: now, before parts are joined.
+        flush = getattr(self._ctx.window, "flush_toasts", None)
+        if callable(flush):
+            flush()
         return sum(self.remove_time(row, away) for row, away in self._panel_parts)
 
     def remove_time(self, session_id: int | None, seconds: float) -> float:
@@ -324,6 +328,8 @@ class AwayService(QObject):
             self.check()  # at once when it was the user who paused
         elif state != "focus":
             self._close_stretch()
+        elif self._idle_start is None:
+            self._skipped_until = self._ctx.clock.time()  # a pause that just ended was not time away
         if state != "paused":
             self._away_pause_sid = None
 

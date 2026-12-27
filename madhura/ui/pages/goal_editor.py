@@ -346,15 +346,16 @@ class GoalEditorSheet(SheetContent):
 
     def keep_words(self) -> None:
         """Madhura quits with the form open. What was typed under "What if I don't?" is saved to the goal;
-        for a new goal, its name and words wait on the plan card (unless that holds others)."""
+        for a new goal, its name and words wait for the plan card."""
         repo, data = self._ctx.repo, self.values()
-        if data["fear"] == self._opened["fear"]:
+        if not data["fear"] or data["fear"] == self._opened["fear"]:
             return
-        if self._goal is not None and save_words(self._ctx, self._goal.id, data["fear"] or ""):
+        if self._goal is not None and save_words(self._ctx, self._goal.id, data["fear"]):
             return
-        if data["fear"] and repo.kv_get(UNSAVED_WORDS_KEY) is None:
-            kept = {"title": data["title"], "words": data["fear"], "minutes": data["minutes"], "project": data["project"]}
-            repo.kv_set(UNSAVED_WORDS_KEY, kept)
+        kept = {"title": data["title"], "words": data["fear"], "minutes": data["minutes"], "project": data["project"]}
+        waiting = repo.kv_get(UNSAVED_WORDS_KEY) or []
+        if kept not in waiting:  # logging off can be cancelled, and then Madhura quits later
+            repo.kv_set(UNSAVED_WORDS_KEY, [*waiting, kept])
 
     # ------------------------------------------------------------------ sheet hooks
     def initial_focus_widget(self) -> QWidget | None:
