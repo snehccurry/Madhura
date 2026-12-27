@@ -280,6 +280,7 @@ class AwayService(QObject):
             if removed > 0 and checkins is not None:
                 checkins.reanchor()
             if removed > 0 and session_id not in (None, engine.session_id):
+                self._recheck_habits()
                 ctx.events.data_changed.emit("sessions")  # an earlier day's total has changed
             return removed
         try:
@@ -297,8 +298,14 @@ class AwayService(QObject):
         except sqlite3.Error:
             log.exception("Could not remove away time from session %s", session_id)
             return 0.0
+        self._recheck_habits()
         ctx.events.data_changed.emit("sessions")
         return removed
+
+    def _recheck_habits(self) -> None:
+        habits = self._ctx.habit_reminders
+        if habits is not None:
+            habits.time_removed()
 
     # ------------------------------------------------------------------ engine
     def _on_session_started(self) -> None:

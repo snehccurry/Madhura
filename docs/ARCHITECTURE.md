@@ -280,7 +280,8 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `engine_snapshot`, `ended_session_rows` (the last session that ended in more than one row),
 `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
-`habits_done_by_running_session` (habits its evening completed, taken back if it is abandoned),
+`habits_done_by_running_session` (habits the running or last session completed, taken back if it is
+abandoned or if the time that completed them is removed),
 `goal_reminder_later` (goals put off with "10 min later", with how often),
 `last_deleted_task` (so a new goal never gets the id of a deleted one),
 `skipped_goals` (today's goals that were skipped, see *What is next*),

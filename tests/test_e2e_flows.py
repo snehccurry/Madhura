@@ -1176,6 +1176,64 @@ def test_a_habit_ticked_by_hand_stays_when_the_session_is_abandoned(journey: Jou
     j.assert_clean()
 
 
+class _Input:
+    """When the keyboard or mouse was last used (Windows, macOS and X11 report how long ago)."""
+
+    def __init__(self, j: Journey, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._clock = j.clock
+        self.at = j.clock.time()
+        monkeypatch.setattr(j.ctx.attention, "input_idle_seconds", lambda: self._clock.time() - self.at)
+
+    def touch(self) -> None:
+        self.at = self._clock.time()
+
+
+def _back(j: Journey, hands: _Input) -> Any:
+    """The user comes back: Madhura asks about the time away."""
+    hands.touch()
+    j.advance(1, 1)
+    j.ctx.away.check()
+    j.process()
+    assert j.ctx.away.panel is not None
+    return j.ctx.away.panel
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+@pytest.mark.parametrize("overnight", [False, True])
+def test_time_that_is_removed_does_not_complete_a_habit(
+    journey: Journey, monkeypatch: pytest.MonkeyPatch, overnight: bool, ran_out: bool
+) -> None:
+    """10 minutes of work and 30 minutes away: *Read* wants 30 minutes, *Paper* 10, *Walk* was ticked."""
+    j = journey
+    _evening(j, 10, plan=60 if ran_out else 90)
+    ctx = j.ctx
+    reading = ctx.repo.add_habit("Read", focus_minutes=30)
+    paper = ctx.repo.add_habit("Paper", focus_minutes=10)
+    walk = ctx.repo.add_habit("Walk", focus_minutes=30)
+    ctx.habit_reminders.mark(walk, "done")
+    hands, day = _Input(j, monkeypatch), ctx.today()
+    j.advance(30 * 60, 30)
+    if overnight:
+        _sleep_until(j, 9)
+        assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {reading, paper, walk}
+    if ran_out:
+        j.advance(21 * 60, 30)
+    assert str(ctx.engine.state) == ("idle" if ran_out else "focus")
+    j.click(_back(j, hands).remove_button)
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == ({paper, walk} if overnight or ran_out else {walk})
+    if not ran_out:
+        ctx.engine.finish()
+        assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {paper, walk}
+    # The next session has nothing to do with it.
+    ctx.repo.set_habit_status(reading, day, "done")
+    ctx.engine.start("Else", 25)
+    j.advance(120, 30)
+    ctx.away.remove_time(ctx.engine.session_id, 60)
+    ctx.engine.finish()
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {reading, paper, walk}
+    j.assert_clean()
+
+
 def test_the_banner_adds_up_sleeps_on_both_sides_of_the_new_day(journey: Journey) -> None:
     j = journey
     _evening(j, 10, hour=23)
