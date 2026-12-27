@@ -524,8 +524,9 @@ def test_pausing_first_thing_in_the_morning_still_asks_about_yesterday(
     assert octx.engine.focused_seconds == pytest.approx(10 * 60 + 10, abs=3)
 
 
-def test_a_pause_by_someone_else_asks_when_the_user_is_back(octx: AppContext, idle: Idle) -> None:  # noqa: F811
-    """An AI app pauses the session while nobody is there."""
+@pytest.mark.parametrize("minutes", [10, 49])  # back during the block, or only after it ran out
+def test_a_pause_by_someone_else_asks_when_the_user_is_back(octx: AppContext, idle: Idle, minutes: int) -> None:  # noqa: F811
+    """An AI app pauses the session for a moment while nobody is there."""
     sid = an_evening_away(octx, idle)
     octx.engine.poll()
     advance(octx, 60, 5)
@@ -533,11 +534,12 @@ def test_a_pause_by_someone_else_asks_when_the_user_is_back(octx: AppContext, id
     octx.away.check()
     assert octx.away.panel is None
     octx.engine.resume()
-    advance(octx, 10 * 60, 5)
-    assert octx.away.panel is None
+    advance(octx, minutes * 60, 5)
+    assert str(octx.engine.state) == ("focus" if minutes == 10 else "idle") and octx.away.panel is None
     idle.touch()
     advance(octx, 1, 1)
-    assert octx.away.panel.seconds() == pytest.approx(41 * 60, abs=5) and octx.away.panel_session_id == sid
+    octx.away.check()
+    assert octx.away.panel.seconds() == pytest.approx((31 + minutes) * 60, abs=5) and octx.away.panel_session_id == sid
 
 
 def test_abandoning_a_session_paused_in_the_morning_asks_nothing(octx: AppContext, idle: Idle) -> None:  # noqa: F811
