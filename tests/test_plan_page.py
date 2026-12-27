@@ -207,6 +207,56 @@ def test_insert_in_the_middle(ctx: AppContext) -> None:
     assert page.line_place() == (TODAY, 5)
 
 
+def _type_before(page: PlanPage, goal_id: int, text: str) -> None:
+    """Press the "+" above a goal and type, without Enter."""
+    row = page.goal_row(goal_id)
+    assert row is not None
+    page.reveal(row)
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(30, 6))
+    QTest.keyClicks(page.line.field.line_edit, text)
+
+
+def test_the_line_stays_where_it_was_opened(ctx: AppContext) -> None:
+    a, b, c = (_add(ctx, t) for t in "ABC")
+    page, ai = _page(ctx), _ai(ctx)
+    _type_before(page, c, "X")
+    ai("delete_goal", id=a)
+    assert page.line_place() == (TODAY, 1)
+    ai("add_goals", goals=[{"title": "Early", "time": "05:00"}])
+    ai("order_goals", ids=[c, b])
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    above = _titles(ctx)
+    assert above.index("X") == above.index("C") - 1
+    QTest.keyClicks(page.line.field.line_edit, "Y")  # typing goes on right below, also after a change
+    ai("delete_goal", id=c)
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    after = _titles(ctx)
+    assert after.index("Y") == after.index("X") + 1
+
+
+def test_the_line_stays_put_when_a_delete_is_undone(ctx: AppContext) -> None:
+    a, _b, c = (_add(ctx, t) for t in "ABC")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", a), keyboard=True)
+    key(page.chain, Qt.Key.Key_Delete)
+    _type_before(page, c, "X")
+    _toast_undo(ctx)
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    assert _titles(ctx) == ["A", "B", "X", "C"]
+
+
+def test_details_keep_the_place_of_the_line(ctx: AppContext) -> None:
+    a, _b, c = (_add(ctx, t) for t in "ABC")
+    page, ai = _page(ctx), _ai(ctx)
+    _type_before(page, c, "X")
+    page.line.details_button.click()
+    sheet = _editor(ctx)
+    ai("delete_goal", id=a)
+    sheet.save()
+    assert _titles(ctx) == ["B", "X", "C"]
+
+
 def test_a_goal_with_a_time_goes_where_its_time_says(ctx: AppContext) -> None:
     _add(ctx, "Early", at="09:00")
     _add(ctx, "Anywhere")

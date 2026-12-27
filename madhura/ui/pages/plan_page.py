@@ -526,6 +526,8 @@ class PlanPage(PageScroll):
         self._person_past = False
         self._all_loose = False
         self._line_at: tuple[date, int | None] | None = None
+        #: The goal the line stands above (None = the end): it stays there when others come and go.
+        self._line_before: int | None = None
         self._dirty = True
         self._goals: dict[int, PlannedTask] = {}
         self._days: dict[date, list[PlannedTask]] = {}
@@ -662,6 +664,9 @@ class PlanPage(PageScroll):
             for g in repo.tasks_between(self._first, self._last):
                 self._days[g.plan_date].append(g)
             loose = repo.unfinished_before(min(self._first, today)) if self._first <= today else []
+        if self._line_at is not None and self._line_at[1] is not None:
+            d, index = self._line_at
+            self._line_at = (d, chain.place_above([g.id for g in self.goals_of(d)], self._line_before, index))
         self._loose = loose
         self._goals = {g.id: g for goals in self._days.values() for g in goals} | {g.id: g for g in loose}
 
@@ -1018,13 +1023,17 @@ class PlanPage(PageScroll):
         """Type a goal into the chain of *d* at *index* (None = the end)."""
         if d < self.today():
             return
-        self._line_at = (d, index)
+        self._put_line(d, index)
         if self._person is not None and d not in self._days:
             self._days[d] = []
         self.line.prepare(self._ctx.repo.people(), lambda at: fmt_hhmm(at, self._ctx.use_24h()), self._person)
         self.refresh()
         self.line.focus()
         self.reveal(self.line)
+
+    def _put_line(self, d: date, index: int | None) -> None:
+        self._line_at = (d, index)
+        self._line_before = next((g.id for g in self.goals_of(d)[index:]), None) if index is not None else None
 
     def insert_before(self, goal_id: int) -> None:
         """Type a goal into the link above *goal_id*."""
@@ -1077,8 +1086,8 @@ class PlanPage(PageScroll):
             return
         self.line.clear()
         if index is not None:  # keep typing right below the goal just added
-            ids = [g.id for g in self._ctx.repo.tasks_for_date(d)]
-            self._line_at = (d, ids.index(goal_id) + 1 if goal_id in ids else None)
+            ids = [g.id for g in self.goals_of(d)]
+            self._put_line(d, ids.index(goal_id) + 1 if goal_id in ids else None)
         self.line.prepare(self._ctx.repo.people(), lambda at: fmt_hhmm(at, self._ctx.use_24h()), self._person)
         self.refresh()
         self.chain.select(("goal", goal_id), reveal=False)
