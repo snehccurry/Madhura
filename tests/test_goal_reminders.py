@@ -190,6 +190,29 @@ def test_a_session_holds_reminders_but_not_when_someone_waits(svc: GoalReminderS
     assert _open(svc).caption_text() == "2 goals due"
 
 
+def test_a_block_takes_the_panel_down_until_it_ends(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811
+    """Three goals are due and the user starts one: the others wait, unless somebody waits for them."""
+    first, plants, call = _plan(octx, "Write", "10:10"), _plan(octx, "Water the plants", "10:10"), _plan(octx, "Call", "10:10", person="Riya")
+    _at(octx, 10, 10)
+    popup = _open(svc)
+    assert svc.shown_ids() == [first, plants, call]
+    popup.rows()[0].start_button.click()
+    assert octx.engine.planned_task_id == first
+    assert svc.shown_ids() == [call] and svc.held_ids() == [plants]
+    popup.rows()[0].done_button.click()
+    svc.check()
+    assert svc.shown_ids() == [] and svc.held_ids() == [plants]
+    octx.engine.pause()  # a pause is a moment to look at them
+    assert svc.shown_ids() == [plants] and _open(svc).total() == 1
+    octx.engine.resume()
+    assert svc.shown_ids() == [] and svc.held_ids() == [plants]
+    assert not popup.is_open() or popup.is_closing()
+    assert svc.later_count(plants) == 0  # it waits: nothing was put off
+    advance(octx, 5 * 60)
+    octx.engine.finish()
+    assert svc.shown_ids() == [plants] and str(octx.engine.state) == "idle"
+
+
 def test_working_on_the_goal_is_the_answer(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811
     gid = _plan(octx, "Write", "10:10", person="Riya")
     octx.engine.start("Write", 25, planned_task_id=gid)
@@ -215,7 +238,7 @@ def test_start_done_and_later(svc: GoalReminderService, octx: AppContext) -> Non
     popup.rows()[0].start_button.click()
     engine = octx.engine
     assert (engine.planned_task_id, engine.fear, str(engine.state)) == (a, "Oh no", "focus")
-    assert svc.shown_ids() == [d]
+    assert svc.shown_ids() == [] and svc.held_ids() == [d]
     advance(octx, LATER_MINUTES * 60)
     engine.finish()
     svc.check()
@@ -317,6 +340,22 @@ def test_strict_mode_sticks_but_tomorrow_is_possible(svc: GoalReminderService, o
     assert played.count("habit") >= 2
     _open(svc).rows()[0].later_button.click()
     assert octx.repo.get_task(gid).plan_date == TOMORROW and svc.shown_ids() == []  # type: ignore[union-attr]
+
+
+def test_strict_tomorrow_works_for_a_goal_of_tomorrow(svc: GoalReminderService, octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """00:05 with a day that starts at midnight is reminded on the evening before."""
+    octx.settings.update(nudge_mode="strict", day_start_hour=0, goal_reminder_lead=15)
+    monkeypatch.setattr(type(octx.nudges), "check", lambda *_a, **_k: None)
+    gid = _plan(octx, "Night", "00:05", TOMORROW)
+    assert _at(octx, 23, 51) == [gid]
+    popup = _open(svc)
+    popup.rows()[0].later_button.click()
+    assert octx.repo.get_task(gid).plan_date == TOMORROW + timedelta(days=1)  # type: ignore[union-attr]
+    svc.check()
+    assert svc.shown_ids() == [] and (not popup.is_open() or popup.is_closing())
+    octx.repo.delete_task(gid)
+    svc.to_tomorrow(gid)  # gone meanwhile: nothing to move
+    assert octx.repo.get_task(gid) is None
 
 
 def test_long_names_fit_the_panel(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811

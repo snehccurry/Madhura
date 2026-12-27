@@ -5,7 +5,8 @@ earlier. A 30 s :class:`QTimer` looks at the goals of today and tomorrow (a goal
 due before the day changes). The rules are those of the habit reminders
 (:mod:`madhura.services.habit_reminders`):
 
-* **Holding** — during a focus session reminders wait until it ends, is paused or a break starts.
+* **Holding** — during a focus session reminders wait until it ends, is paused or a break starts,
+  also those the panel showed when it began.
   A goal **with a person** is shown right away: someone is waiting, like an urgent habit. Quiet mode
   (and busy / away when ``nudge_when_away`` is off) holds every reminder and takes the panel down.
 * **Never touches a running session** — the panel doesn't take the focus, and *Start* is only offered
@@ -186,10 +187,14 @@ class GoalReminderService(QObject):
         return count <= MAX_LATER
 
     def to_tomorrow(self, goal_id: int) -> None:
-        """Move the goal to tomorrow (the strict mode answer to "not now")."""
+        """Move the goal to tomorrow (the strict mode answer to "not now"). A goal reminded on the
+        evening before goes to the day after its own."""
         ctx = self._ctx
         self._drop(int(goal_id))
-        ctx.repo.place_task(int(goal_id), ctx.today() + timedelta(days=1))
+        goal = ctx.repo.get_task(int(goal_id))
+        if goal is None:
+            return
+        ctx.repo.place_task(goal.id, max(goal.plan_date, ctx.today()) + timedelta(days=1))
         ctx.events.data_changed.emit("tasks")
 
     # ================================================================== evaluation
@@ -308,6 +313,11 @@ class GoalReminderService(QObject):
             self._close_popup_quietly()
             return
         focus = str(self._ctx.engine.state) == "focus"
+        if focus and any(goals[gid].person is None for gid in self._shown):
+            # A block began while the panel was open: these wait like the ones that come due in it.
+            self._held = [gid for gid in self._shown if goals[gid].person is None] + self._held
+            self._shown = [gid for gid in self._shown if goals[gid].person is not None]
+            self.reminders_changed.emit()
         ready = [gid for gid in self._held if gid in goals and (not focus or goals[gid].person)]
         if ready:
             self._held = [gid for gid in self._held if gid not in ready]
