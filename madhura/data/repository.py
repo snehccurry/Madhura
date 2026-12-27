@@ -46,6 +46,8 @@ ENGINE_SNAPSHOT_KEY = "engine_snapshot"
 RECOVERED_FROM_KEY = "recovered_from"
 #: The highest id of a deleted task (see ``Repository._new_task_id``).
 _LAST_DELETED_TASK = "last_deleted_task"
+#: The goals of a day that were skipped, as ``{"date": day, "ids": [...]}`` (see ``Repository.skipped_goals``).
+_SKIPPED_GOALS = "skipped_goals"
 
 _SESSION_FIELDS = {
     "task",
@@ -336,7 +338,10 @@ class Repository:
             fields["project"] = _opt_str(fields["project"])
         if "fear" in fields:
             fields["fear"] = clean_fear(fields["fear"])
-        self._update("sessions", _SESSION_FIELDS, session_id, fields)
+        with self.transaction():
+            self._update("sessions", _SESSION_FIELDS, session_id, fields)
+            if fields.get("outcome") in COUNTED_OUTCOMES:
+                self._note_worked_on(session_id)
 
     def fear_for_title(self, title: str) -> str | None:
         """The user's own words from the last session called *title* (None when that had none)."""
@@ -616,6 +621,9 @@ class Repository:
             fields["person"] = _opt_str(fields["person"])
         if "at" in fields:
             fields["at"] = clean_time(fields["at"])
+            task = self.get_task(task_id)
+            if task is not None and task.at != fields["at"]:
+                self.set_skipped([task_id], False)  # planned anew
         self._update("tasks", _TASK_FIELDS, task_id, fields)
 
     def delete_task(self, task_id: int) -> None:
@@ -668,8 +676,11 @@ class Repository:
 
     def move_tasks_to_date(self, ids: Iterable[int], d: date) -> None:
         """Move tasks to *d*, appended after existing ones in the given order."""
+        ids = [int(i) for i in ids]
         with self.transaction():
             position = self._next_task_position(d)
+            if d == self._today():
+                self.set_skipped(ids, False)
             for task_id in ids:
                 self._exec(
                     "UPDATE tasks SET plan_date = ?, position = ? WHERE id = ?",
@@ -677,19 +688,23 @@ class Repository:
                 )
                 position += 1
 
-    def place_task(self, task_id: int, d: date, index: int | None = None) -> int | None:
+    def place_task(self, task_id: int, d: date, index: int | None = None, *, skipped: bool = False) -> int | None:
         """Link a task into the chain of *d* at *index* (None = the end), moving it there from
         whatever day it was on. A task with a time lands at the nearest place that keeps the day's
         times in order; the others keep their order. Returns the index it got (None when the task is
-        gone)."""
+        gone). A task that moves isn't a skipped one any more (:meth:`skipped_goals`); an undo says
+        with *skipped* that it was."""
         with self.transaction():
             task = self.get_task(task_id)
             if task is None:
                 return None
             rows = self._all("SELECT * FROM tasks WHERE plan_date = ? AND id != ? ORDER BY position, id", (to_date_str(d), task.id))
+            before = [t.id for t in self.tasks_for_date(d)]
             # sorted without the task: at its old place a new time would push the others around
             day = self._in_chain_order([self._task(r) for r in rows])
             got = chain.slot(day, task.at, index, self._day_start())
+            if d == self._today() and (task.id not in before or before.index(task.id) != got):
+                self.set_skipped([task.id], skipped)
             day.insert(got, task)
             for position, t in enumerate(day):
                 if t.id == task.id or t.position != position:
@@ -702,8 +717,37 @@ class Repository:
     def reorder_tasks(self, ids: Sequence[int]) -> None:
         """Set positions 0..n-1 following *ids*."""
         with self.transaction():
+            self.set_skipped(ids, False)  # an order of the user's own
             for position, task_id in enumerate(ids):
                 self._exec("UPDATE tasks SET position = ? WHERE id = ?", (position, int(task_id)))
+
+    # ------------------------------------------------------------------ skipped goals
+
+    def skipped_goals(self) -> set[int]:
+        """Today's goals that were skipped: they stood above a goal when a block on it was completed.
+        Moving a goal, giving it another time or working on it ends that. What is next passes over
+        them (:func:`madhura.core.chain.next_goal`)."""
+        saved = self.kv_get(_SKIPPED_GOALS)
+        if not isinstance(saved, dict) or saved.get("date") != to_date_str(self._today()):
+            return set()
+        return {int(i) for i in saved.get("ids") or ()}
+
+    def set_skipped(self, ids: Iterable[int], skipped: bool) -> None:
+        """Mark today's goals *ids* as skipped, or not skipped any more."""
+        old = self.skipped_goals()
+        new = old | set(ids) if skipped else old - set(ids)
+        if new != old:
+            self.kv_set(_SKIPPED_GOALS, {"date": to_date_str(self._today()), "ids": sorted(new)} if new else None)
+
+    def _note_worked_on(self, session_id: int) -> None:
+        """A block that counts has ended: its goal isn't a skipped one, and when it was completed, the
+        unfinished goals above it are."""
+        session, today = self.get_session(session_id), self._today()
+        if session is None or session.planned_task_id is None or logical_date(session.started_at, self._day_start()) != today:
+            return
+        self.set_skipped([session.planned_task_id], False)
+        if session.outcome == Outcome.COMPLETED:
+            self.set_skipped(chain.open_above(self.tasks_for_date(today), session.planned_task_id), True)
 
     # ================================================================== habits
 

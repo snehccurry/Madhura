@@ -8,12 +8,15 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from test_p1_support import key, page_of, pump, show
+from test_connector import Caller
+from test_p1_support import key, page_of, pump, show, win_of
 from test_shell_support import advance, shell  # noqa: F401
 
 from madhura.context import AppContext
-from madhura.services.next_goal import next_goal
+from madhura.core.goal_text import QuickGoal
+from madhura.services.next_goal import SUMMARY_KEY, next_goal
 from madhura.ui.overlays import session_complete as sc
+from madhura.ui.pages.plan_page import PlanPage
 from madhura.ui.widgets.month_picker import MonthPicker
 
 TODAY = date(2026, 10, 14)  # FakeClock default: Wednesday 10:00
@@ -98,15 +101,33 @@ def test_up_next_keeps_times_in_order(shell: AppContext) -> None:  # noqa: F811
 # =========================================================================== what is next
 
 
-def test_next_goal_follows_the_one_just_completed(shell: AppContext) -> None:  # noqa: F811
+def test_next_goal_goes_on_down_the_chain(shell: AppContext) -> None:  # noqa: F811
     a, b, c = (_add(shell, t) for t in "ABC")
     assert next_goal(shell).id == a  # type: ignore[union-attr]
     _finished(shell, b)
-    assert next_goal(shell).id == c  # type: ignore[union-attr]  # on down the chain, not back to A
+    shell.repo.set_task_done(b, True)
+    assert next_goal(shell).id == c  # type: ignore[union-attr]  # not back to A
     nudges = shell.nudges
     assert nudges is not None and nudges.first_task().id == c  # type: ignore[union-attr]
     _finished(shell, c, start=datetime(2026, 10, 14, 9, 30))
-    assert next_goal(shell).id == a  # type: ignore[union-attr]  # the end of the chain: what was left out
+    shell.repo.set_task_done(c, True)
+    assert next_goal(shell).id == a  # type: ignore[union-attr]  # only what was left out is left
+
+
+def test_a_completed_goal_that_is_not_done_is_next_again(shell: AppContext) -> None:  # noqa: F811
+    a, b, c = (_add(shell, t) for t in "ABC")
+    sid = _finished(shell, b)
+    assert next_goal(shell).id == b  # type: ignore[union-attr]
+    assert next_goal(shell, shell.repo.get_session(sid)).id == c  # type: ignore[union-attr]  # never in its summary
+    shell.repo.delete_task(c)
+    assert next_goal(shell, shell.repo.get_session(sid)).id == a  # type: ignore[union-attr]
+    # until the summary is answered it counts as done: "Mark done" is ticked there
+    shell.repo.kv_set(SUMMARY_KEY, sid)
+    assert SUMMARY_KEY == sc.PENDING_KEY and next_goal(shell).id == a  # type: ignore[union-attr]
+    shell.repo.kv_set(SUMMARY_KEY, None)
+    # taking up a skipped goal again makes it an ordinary one, also when that block isn't enough either
+    _finished(shell, a, "ended_early", start=datetime(2026, 10, 14, 9, 30))
+    assert next_goal(shell).id == a  # type: ignore[union-attr]
 
 
 def test_after_ending_early_the_goal_itself_is_still_next(shell: AppContext) -> None:  # noqa: F811
@@ -127,6 +148,190 @@ def active(shell: AppContext, monkeypatch: pytest.MonkeyPatch) -> AppContext:  #
     show(shell)
     monkeypatch.setattr(shell.window, "is_main_active", lambda: True)
     return shell
+
+
+def _offered(ctx: AppContext) -> str:
+    """The goal that the plan card, Plan and the nudges offer: the same one everywhere."""
+    pump()
+    plan = win_of(ctx).pages["plan"]
+    assert isinstance(plan, PlanPage) and ctx.nudges is not None
+    plan.on_shown()
+    states = {g.title: plan.goal_row(g.id).model.state for g in plan.goals_of(TODAY)}  # type: ignore[union-attr]
+    marked = [title for title, state in states.items() if state == "next"]
+    goal, card = ctx.nudges.first_task(), page_of(ctx).idle_view.plan_card
+    title = goal.title if goal is not None else ""
+    assert card.task_field.text() == title and marked == ([title] if title else [])
+    assert card.planned_task_id() == (goal.id if goal is not None else None)
+    assert plan.start_stop() == (("goal", goal.id) if goal is not None else ("day", TODAY.isoformat()))
+    return title
+
+
+def _work_on(ctx: AppContext, task_id: int) -> sc.SessionCompleteSheet:
+    """Start *task_id* in Up next with Enter and let the block run out. Returns its summary."""
+    up = page_of(ctx).idle_view.up_next
+    up.list.setFocus()
+    up.list.select_id(task_id)
+    key(up.list, Qt.Key.Key_Return)
+    assert ctx.engine.planned_task_id == task_id
+    advance(ctx, ctx.engine.planned_seconds + 1)
+    pump()
+    sheet = ctx.window.sheet_host.current()  # type: ignore[union-attr]
+    assert isinstance(sheet, sc.SessionCompleteSheet)
+    return sheet
+
+
+@pytest.fixture
+def day(active: AppContext) -> AppContext:
+    """The active window with the Plan page made, and no check-ins or nudges in the way."""
+    active.settings.update(checkin_enabled=False, nudge_mode="off")
+    win_of(active).show_page("plan")
+    win_of(active).show_page("focus")
+    return active
+
+
+def _plan(ctx: AppContext, titles: str) -> list[int]:
+    ids = [_add(ctx, t) for t in titles.split()]
+    ctx.events.data_changed.emit("tasks")
+    return ids
+
+
+@pytest.mark.parametrize("with_break", [False, True])
+def test_a_goal_that_needs_a_second_block_is_offered_again(day: AppContext, with_break: bool) -> None:
+    (thesis,) = _plan(day, "Thesis")
+    sheet = _work_on(day, thesis)
+    assert not sheet.next_row.isVisibleTo(sheet)  # not the goal just finished
+    sheet.mark_done.click()  # type: ignore[union-attr]
+    if with_break:
+        sheet.main_button.click()
+        pump()
+        assert str(day.engine.state) == "break" and page_of(day).active_view.next_field.text() == "Thesis"
+        advance(day, 5 * 60 + 1)
+    else:
+        sheet.done_button.click()
+    assert _offered(day) == "Thesis"
+    card = page_of(day).idle_view.plan_card
+    key(card.task_field.line_edit, Qt.Key.Key_Return)
+    assert day.engine.planned_task_id == thesis
+
+
+def test_a_goal_left_unticked_stays_ahead_of_the_ones_below(day: AppContext) -> None:
+    a, _b = _plan(day, "A B")
+    sheet = _work_on(day, a)
+    assert sheet.next_row.title_label.full_text() == "B"
+    sheet.mark_done.click()  # type: ignore[union-attr]
+    sheet.done_button.click()
+    assert _offered(day) == "A"
+    _work_on(day, a).done_button.click()  # this time it is done
+    assert _offered(day) == "B"
+
+
+def test_the_break_follows_the_answer(day: AppContext) -> None:
+    """The break starts by itself, before the summary is answered."""
+    day.settings.update(auto_start_break=True)
+    a, _b = _plan(day, "A B")
+    sheet, field = _work_on(day, a), page_of(day).active_view.next_field
+    assert str(day.engine.state) == "break" and field.text() == "B"
+    sheet.mark_done.click()  # type: ignore[union-attr]
+    sheet.done_button.click()
+    pump()
+    assert field.text() == "A"
+    advance(day, 5 * 60 + 1)
+    assert _offered(day) == "A"
+
+
+def test_the_summary_can_close_after_the_break_began(day: AppContext, qtbot: Any) -> None:
+    """With motion on the sheet is still fading out when its break starts."""
+    a, _b = _plan(day, "A B")
+    sheet = _work_on(day, a)
+    day.settings.update(reduce_motion=False)
+    sheet.mark_done.click()  # type: ignore[union-attr]
+    sheet.main_button.click()
+    assert str(day.engine.state) == "break"
+    qtbot.waitUntil(lambda: page_of(day).active_view.next_field.text() == "A", timeout=3000)
+
+
+def test_skipped_goals_are_passed_over_everywhere(day: AppContext) -> None:
+    a, b, c, d = _plan(day, "A B C D")
+    sheet = _work_on(day, b)
+    assert sheet.next_row.title_label.full_text() == "C"
+    sheet.main_button.click()
+    pump()
+    assert page_of(day).active_view.next_field.text() == "C"
+    advance(day, 5 * 60 + 1)
+    assert _offered(day) == "C"
+    # what the user puts on top is next, and A stays skipped after it
+    up = page_of(day).idle_view.up_next
+    up.list.setFocus()
+    up.list.select_id(d)
+    for order in ([a, d, c], [d, a, c]):
+        key(up.list, Qt.Key.Key_Up, ALT)
+        assert [g.id for g in up.unfinished()] == order and _offered(day) == "D"
+    _work_on(day, d).done_button.click()
+    assert _offered(day) == "C"
+    _work_on(day, c).done_button.click()
+    assert _offered(day) == "A"  # only what was skipped is left
+
+
+def test_a_new_goal_on_top_is_next(day: AppContext) -> None:
+    _a, b, _c = _plan(day, "A B C")
+    _work_on(day, b).done_button.click()
+    plan = win_of(day).pages["plan"]
+    plan.add_goal(TODAY, QuickGoal("Urgent"), 0)  # type: ignore[attr-defined]
+    assert _offered(day) == "Urgent"
+    day.repo.set_task_done(next_goal(day).id, True)  # type: ignore[union-attr]
+    day.events.data_changed.emit("tasks")
+    assert _offered(day) == "C"
+
+
+def test_moving_a_skipped_goal_by_hand_makes_it_count_again(day: AppContext) -> None:
+    a, b, _c = _plan(day, "A B C")
+    _work_on(day, b).done_button.click()
+    assert _offered(day) == "C"
+    plan, toasts = win_of(day).pages["plan"], win_of(day).toasts
+    plan.move_to_next_day(a)  # type: ignore[attr-defined]
+    toasts.trigger_action()  # a mistake: everything is as it was
+    assert _offered(day) == "C"
+    up = page_of(day).idle_view.up_next
+    for change in (up.move_to_tomorrow, up.delete_task):
+        change(a)
+        toasts.trigger_action()
+        assert [g.id for g in day.repo.tasks_for_date(TODAY)][0] == a and _offered(day) == "C"
+    plan.move_goal(a, 1)  # type: ignore[attr-defined]
+    assert _offered(day) == "A"
+
+
+def test_an_ai_app_can_put_a_goal_first(day: AppContext) -> None:
+    a, b, c = _plan(day, "A B C")
+    _work_on(day, b).done_button.click()
+    day.settings.update(connector_enabled=True)
+    ai = Caller(day)
+    assert _offered(day) == "C"
+    ai("order_goals", ids=[a, c])
+    assert _offered(day) == "A"
+
+
+def test_a_block_ended_early_skips_nothing(day: AppContext) -> None:
+    a, b, _c = _plan(day, "A B C")
+    page_of(day).idle_view.up_next.start_task(b)
+    advance(day, 120)
+    day.engine.finish()
+    pump()
+    sheet = day.window.sheet_host.current()  # type: ignore[union-attr]
+    assert sheet.next_row.goal.id == a
+    sheet.done_button.click()
+    assert _offered(day) == "A"
+
+
+def test_while_a_block_runs_plan_marks_what_comes_after_it(day: AppContext) -> None:
+    _a, b, c = _plan(day, "A B C")
+    riya = _add(day, "Riya", person="Riya")
+    page_of(day).idle_view.up_next.start_task(b)
+    plan = win_of(day).pages["plan"]
+    assert isinstance(plan, PlanPage)
+    plan.refresh()
+    assert plan.goal_row(c).model.state == "next"  # type: ignore[union-attr]
+    plan.set_person("Riya")
+    assert plan.goal_row(riya).model.state == "next"  # type: ignore[union-attr]
 
 
 def test_the_sheet_offers_the_next_goal_by_name(active: AppContext) -> None:
