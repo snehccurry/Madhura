@@ -30,7 +30,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _KEEP_MIGRATION_BACKUPS = 2
 
 #: Pauses between attempts when the file can't be opened right now (I/O error, drive not ready).
@@ -165,8 +165,15 @@ _V1 = [
     "CREATE INDEX IF NOT EXISTS idx_tasks_plan_date ON tasks(plan_date)",
 ]
 
+#: "What if I don't?": the user's own words, shown with every reminder about the thing.
+_V2 = [
+    "ALTER TABLE habits ADD COLUMN fear TEXT",
+    "ALTER TABLE tasks ADD COLUMN fear TEXT",
+    "ALTER TABLE sessions ADD COLUMN fear TEXT",
+]
+
 #: version → statements upgrading from version-1 to version.
-MIGRATIONS: dict[int, list[str]] = {1: _V1}
+MIGRATIONS: dict[int, list[str]] = {1: _V1, 2: _V2}
 
 
 def sidecar_paths(db_file: Path) -> list[Path]:

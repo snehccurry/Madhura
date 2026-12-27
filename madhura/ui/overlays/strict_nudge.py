@@ -31,6 +31,7 @@ from madhura.ui.overlays._panel_kit import quote
 from madhura.ui.widgets._common import fill_rounded
 from madhura.ui.widgets.buttons import Button
 from madhura.ui.widgets.chips import ChipGroup
+from madhura.ui.widgets.fear_note import FearNote
 from madhura.ui.widgets.inputs import TextField
 from madhura.ui.widgets.labels import Caption, Heading, Label, Micro
 from madhura.ui.widgets.popup import reassert_topmost
@@ -136,6 +137,11 @@ class StrictNudgeOverlay(QWidget):
         self.body = Caption(body, self.card)
         self.body.setWordWrap(True)
         v.addWidget(self.body)
+        self.fear_note = FearNote(service.fear() if service is not None else None, self.card, size_px=15)
+        if self.fear_note.text():
+            v.addSpacing(16)
+        v.addWidget(self.fear_note)
+        self.setAccessibleDescription(", ".join(t for t in (title, self.fear_note.accessibleName()) if t))
         v.addSpacing(20)
 
         # Widgets every variant knows about (hidden where they don't apply), so tests and callers

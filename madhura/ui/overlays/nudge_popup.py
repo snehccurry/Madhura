@@ -34,6 +34,7 @@ from madhura.ui.overlays._panel_kit import (
     vbox,
 )
 from madhura.ui.widgets.buttons import Button, IconButton
+from madhura.ui.widgets.fear_note import FearNote
 from madhura.ui.widgets.labels import Caption
 from madhura.ui.widgets.menu import Menu
 from madhura.ui.widgets.popup import PRIORITIES, FloatingPanel
@@ -119,6 +120,12 @@ class NudgePopup(FloatingPanel):
         texts.addWidget(self.body)
         top.addLayout(texts, 1)
         v.addLayout(top)
+        fear = service.fear() if service is not None and self.variant != "wrap_up" else None
+        self.fear_note = FearNote(fear, page)
+        if self.fear_note.text():
+            v.addSpacing(12)
+        v.addWidget(self.fear_note)
+        self.setAccessibleDescription(", ".join(t for t in (title, self.fear_note.accessibleName()) if t))
         v.addSpacing(16)
 
         self.primary_button = Button("", "primary", size="md", parent=page)

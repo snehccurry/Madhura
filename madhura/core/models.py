@@ -25,6 +25,8 @@ __all__ = [
     "from_iso",
     "to_date_str",
     "from_date_str",
+    "FEAR_MAX",
+    "clean_fear",
 ]
 
 
@@ -97,6 +99,17 @@ def from_date_str(text: str | None) -> date | None:
     return date.fromisoformat(text[:10])
 
 
+#: Longest "What if I don't?" text.
+FEAR_MAX = 160
+
+
+def clean_fear(text: object) -> str | None:
+    """A fear as it is stored: whitespace collapsed, at most :data:`FEAR_MAX` characters, None when
+    empty. The words themselves are only ever the user's own."""
+    value = " ".join(str(text or "").split())
+    return value[:FEAR_MAX].rstrip() or None
+
+
 # --------------------------------------------------------------------------- models
 
 
@@ -115,6 +128,8 @@ class Session:
     paused_seconds: int
     outcome: Outcome
     note: str | None = None
+    #: What happens if I don't do this, in the user's own words (never written by the app).
+    fear: str | None = None
 
     @property
     def counted(self) -> bool:
@@ -151,6 +166,7 @@ class PlannedTask:
     done: bool
     created_at: datetime
     completed_at: datetime | None = None
+    fear: str | None = None
 
 
 @dataclass
@@ -170,6 +186,7 @@ class Habit:
     position: int
     archived: bool
     created_at: datetime
+    fear: str | None = None
 
     @property
     def is_auto(self) -> bool:

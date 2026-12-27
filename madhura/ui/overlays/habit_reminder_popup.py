@@ -2,7 +2,8 @@
 
 A non-activating :class:`FloatingPanel` (stack priority 3, "habit"). Caption "Daily habit" for one
 habit or "N habits due" for several; up to three rows, each with the habit's emoji + name, its
-status ("Due now" / "15 min late" / "2 hr late" — muted or warning, never danger) and the actions
+status ("Due now" / "15 min late" / "2 hr late" — muted or warning, never danger), the user's own
+"If I don't" words when they wrote some, and the actions
 Done · Snooze 15m · Skip today. More than three → "+N more · Open habits". The ✕ closes the panel,
 which the owning :class:`~madhura.services.habit_reminders.HabitReminderService` treats as
 "snooze 15 min" for every row shown.
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from madhura.ui import fonts, theme
 from madhura.ui.pages._habit_kit import HabitGlyph
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
+from madhura.ui.widgets.fear_note import FearNote
 from madhura.ui.widgets.labels import ElidedLabel, Label, Micro
 from madhura.ui.widgets.popup import PRIORITIES, FloatingPanel
 
@@ -53,6 +55,8 @@ class ReminderItem:
     #: Logical date the reminder is for (the log goes there).
     day: date | None = None
     urgent: bool = False
+    #: "What if I don't?" in the user's own words (None = not written).
+    fear: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -128,6 +132,15 @@ class _ReminderRow(QWidget):
         top.addLayout(texts, 1)
         v.addLayout(top)
 
+        self.fear_note = FearNote(item.fear, self, compact=compact)
+        if compact:
+            fear_row = _hbox(0)
+            fear_row.addSpacing(24 + 10)  # align with the name
+            fear_row.addWidget(self.fear_note, 1)
+            v.addLayout(fear_row)
+        else:
+            v.addWidget(self.fear_note)
+
         buttons = _hbox(8)
         if compact:
             buttons.addSpacing(24 + 10)  # align with the name
@@ -160,7 +173,10 @@ class _ReminderRow(QWidget):
         self.detail_label.setVisible(bool(item.detail))
         self.status_label.setText(item.label)
         self.status_label.set_tone(item.tone)
-        self.setAccessibleName(f"{item.name}, {item.label}")
+        if self.fear_note.text() != (item.fear or ""):
+            self.fear_note.set_text(item.fear)
+        fear = f", {self.fear_note.accessibleName()}" if self.fear_note.text() else ""
+        self.setAccessibleName(f"{item.name}, {item.label}{fear}")
 
 
 class _Confirmation(QWidget):
@@ -290,7 +306,7 @@ class HabitReminderPopup(FloatingPanel):
         self.more_row.setVisible(extra > 0)
         self.rows_box.setVisible(bool(shown))
         self.close_button.setVisible(bool(shown) and not self.is_strict())
-        self.setAccessibleDescription(", ".join(f"{i.name} {i.label}" for i in shown))
+        self.setAccessibleDescription(", ".join(r.accessibleName() for r in self._rows))
         self.disable_child_focus()
 
     def _rebuild(self, shown: list[ReminderItem], compact: bool) -> None:

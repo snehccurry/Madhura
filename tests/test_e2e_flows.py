@@ -823,7 +823,7 @@ def test_suspend_gap_pauses_shows_away_banner_and_finish_saves_partial(journey: 
     from madhura.ui.overlays.session_complete import SessionCompleteSheet
 
     j = journey
-    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False, auto_pause=True)
     ctx = j.boot()
     sid = _lock_in(j, "Quarterly report — revenue section", 45)
     j.advance(12 * 60, 30)
@@ -860,6 +860,30 @@ def test_suspend_gap_pauses_shows_away_banner_and_finish_saves_partial(journey: 
     assert j.focus_page.is_idle_shown()
     today = j.idle.today_card
     assert len(today.rows()) == 1
+    j.assert_clean()
+
+
+def test_sleep_never_pauses_the_session_unless_asked(journey: Journey) -> None:
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    ctx = j.boot()
+    sid = _lock_in(j, "Quarterly report", 45)
+    j.advance(12 * 60, 30)
+    j.clock.advance(2 * 3600)  # the laptop sleeps for 2 h
+    ctx.engine.poll()
+    j.process()
+    assert str(ctx.engine.state) == "focus" and ctx.engine.session_id == sid
+    assert 12 * 60 <= ctx.engine.focused_seconds < 12 * 60 + 31  # sleep never credited
+    assert j.active.pause_button.text() == "Pause"
+    assert j.focus_page.away_banner_visible()
+    assert j.focus_page.away_banner.text().startswith("Your session carried on. The 2h")
+    assert j.focus_page.away_banner.action_buttons() == []
+
+    # Killed and started again hours later: still running, still only the focused time.
+    j.advance(60, 30)
+    ctx2 = j.restart(after_seconds=3 * 3600)
+    assert str(ctx2.engine.state) == "focus" and ctx2.engine.session_id == sid
+    assert 13 * 60 - 31 <= ctx2.engine.focused_seconds <= 13 * 60 + 31
     j.assert_clean()
 
 
@@ -1252,7 +1276,7 @@ def test_block_ending_while_away_pauses_where_you_left_with_the_away_banner(
     journey: Journey, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     j = journey
-    j.write_settings(onboarded=True, reduce_motion=True, checkin_enabled=False)
+    j.write_settings(onboarded=True, reduce_motion=True, checkin_enabled=False, auto_pause=True)
     ctx = j.boot()
     sid = _lock_in(j, "Review the onboarding copy", 25)
     j.wait_until(lambda: not j.window.isVisible())
@@ -1346,7 +1370,7 @@ def test_wrap_up_prompt_after_work_hours_opens_the_sheet(journey: Journey) -> No
 
 def test_killed_mid_focus_then_relaunched_hours_later_shows_away_banner(journey: Journey) -> None:
     j = journey
-    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False, auto_pause=True)
     ctx = j.boot()
     sid = _lock_in(j, "Rust ownership exercises", 60)
     j.advance(20 * 60, 30)  # heartbeats checkpoint every 30 s

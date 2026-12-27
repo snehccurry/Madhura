@@ -18,6 +18,7 @@ from madhura.core.models import (
     PlannedTask,
     Session,
 )
+from madhura.data import db as dbmod
 from madhura.data.repository import Repository
 
 TODAY = date(2026, 10, 14)
@@ -416,7 +417,7 @@ def test_export_dict(repo: Repository) -> None:
     data = repo.export_dict()
     json.dumps(data)  # JSON-ready
     assert data["version"] == "2.2.1"
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == dbmod.SCHEMA_VERSION
     for table in ("sessions", "checkins", "tasks", "habits", "habit_logs", "captures", "day_notes"):
         assert len(data[table]) == 1, table
     assert data["sessions"][0]["task"] == "Write"

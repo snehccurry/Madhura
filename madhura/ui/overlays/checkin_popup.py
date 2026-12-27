@@ -36,6 +36,7 @@ from madhura.ui.overlays._panel_kit import (
 )
 from madhura.ui.widgets.buttons import Button, LinkButton
 from madhura.ui.widgets.chips import ChipGroup
+from madhura.ui.widgets.fear_note import FearNote
 from madhura.ui.widgets.labels import Caption
 from madhura.ui.widgets.popup import PRIORITIES, FloatingPanel
 
@@ -137,6 +138,12 @@ class CheckInPopup(FloatingPanel):
         self.intro.setContentsMargins(0, 6, 0, 0)
         self.intro.hide()
         v.addWidget(self.intro)
+        self.fear_note = FearNote(None, page)
+        self.fear_gap = QWidget(page)
+        self.fear_gap.setFixedHeight(12)
+        self.fear_gap.hide()
+        v.addWidget(self.fear_gap)
+        v.addWidget(self.fear_note)
         v.addSpacing(16)
         row = hbox(spacing=8)
         self.focused_button = Button("Focused", "primary", icon="check", size="md", parent=page)
@@ -201,12 +208,18 @@ class CheckInPopup(FloatingPanel):
         return self._response
 
     def set_question(
-        self, task: str, focused_seconds: float, remaining_seconds: float, intro: bool = False, paused: bool = False
+        self,
+        task: str,
+        focused_seconds: float,
+        remaining_seconds: float,
+        intro: bool = False,
+        paused: bool = False,
+        fear: str | None = None,
     ) -> None:
         """Fill the question page ("Still on <task>?", "23 min in · 22 left", optional intro).
 
         *paused*: the session was paused for the user (missed check-ins / away) — "Back on
-        <task>?", and either answer resumes it."""
+        <task>?", and either answer resumes it. *fear*: the user's own "What if I don't?"."""
         self._task = (task or "").strip()
         name = self._task or "your task"
         if paused:
@@ -218,6 +231,9 @@ class CheckInPopup(FloatingPanel):
             self.meta.setText(meta_text(focused_seconds, remaining_seconds))
             self.focused_button.setText("Focused")
         self.intro.setVisible(bool(intro))
+        self.fear_note.set_text(fear)
+        self.fear_gap.setVisible(bool(self.fear_note.text()))
+        self.setAccessibleDescription(", ".join(t for t in (self.title.text(), self.fear_note.accessibleName()) if t))
         self._update_bar()
 
     def intro_shown(self) -> bool:

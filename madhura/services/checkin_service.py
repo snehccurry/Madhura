@@ -430,7 +430,9 @@ class CheckInService(QObject):
         self._close_popup()
         popup = CheckInPopup(ctx, self)
         paused = self._prompt is not None and self._prompt.paused
-        popup.set_question(engine.task, engine.focused_seconds, engine.remaining_seconds, intro=intro, paused=paused)
+        popup.set_question(
+            engine.task, engine.focused_seconds, engine.remaining_seconds, intro=intro, paused=paused, fear=engine.fear
+        )
         popup.closed.connect(lambda p=popup: self._on_popup_closed(p))
         self._popup = popup
         popup.present()

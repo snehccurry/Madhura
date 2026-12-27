@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from madhura.core.days import next_work_day
-from madhura.core.models import PlannedTask, Session, to_date_str
+from madhura.core.models import FEAR_MAX, PlannedTask, Session, clean_fear, to_date_str
 from madhura.data.settings import checkin_interval_seconds, interval_label
 from madhura.core.timefmt import (
     fmt_date_long,
@@ -52,6 +52,7 @@ from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.card import Card
 from madhura.ui.widgets.checkbox import Checkbox
 from madhura.ui.widgets.chips import ChipGroup
+from madhura.ui.widgets.fear_note import FEAR_LABEL
 from madhura.ui.widgets.inputs import Stepper, TextField
 from madhura.ui.widgets.labels import Badge, Caption, ElidedLabel, Label, Micro
 from madhura.ui.widgets.list_row import ListRow
@@ -94,6 +95,8 @@ CARRYOVER_KEY = "carryover_dismissed"
 TWO_COLUMN_MIN_WIDTH = 900
 RIGHT_COLUMN_WIDTH = 320
 LEFT_COLUMN_MIN_WIDTH = 480
+#: Narrowest "Project" and "What if I don't?" fields of the plan card.
+_FIELD_MIN_WIDTH = 132
 CUSTOM = "custom"
 DEFAULT_CUSTOM_MINUTES = 35
 CUSTOM_MIN, CUSTOM_MAX, CUSTOM_STEP = 5, 240, 5
@@ -219,26 +222,37 @@ class PlanCard(Card):
         self.duration.installEventFilter(self)
 
         self.project_field = TextField("Project", height=40, parent=self)
-        self.project_field.setFixedWidth(200)
+        self.project_field.setMinimumWidth(_FIELD_MIN_WIDTH)
+        self.project_field.setMaximumWidth(200)
         self.project_field.line_edit.setAccessibleName("Project (optional)")
         self.project_field.set_max_length(60)
         self.project_field.textChanged.connect(lambda _t: self._sync_project_dot())
         self.project_field.returnPressed.connect(self.start)
+
+        self.fear_field = TextField("What if I don't?", icon="flame", height=40, parent=self)
+        self.fear_field.setMinimumWidth(_FIELD_MIN_WIDTH)
+        self.fear_field.line_edit.setAccessibleName("What if I don't?")
+        self.fear_field.setToolTip("What happens if you skip this? In your own words (optional): they show up with every check-in and nudge")
+        self.fear_field.set_max_length(FEAR_MAX)
+        self.fear_field.returnPressed.connect(self.start)
+        self.fear_field.textEdited.connect(self._on_fear_edited)
+        self._fear_edited = False
+        self._fear_title = ""  # the title a filled-in (not typed) fear belongs to
 
         self.lock_in = Button("Lock in", "primary", icon="play", size="lg", parent=self)
         self.lock_in.setMinimumWidth(140)
         self.lock_in.setToolTip("Start focusing · Enter")
         self.lock_in.clicked.connect(self.start)
 
-        # Row 2: [chips] (own row when narrow) · [project] ⟷ [Lock in]
+        # Row 2: [chips] (own row when narrow) · [project] [what if I don't?] [Lock in]
         self._chips_row = QHBoxLayout()
         self._chips_row.setContentsMargins(0, 0, 0, 0)
         self._chips_row.setSpacing(12)
         self._action_row = QHBoxLayout()
         self._action_row.setContentsMargins(0, 0, 0, 0)
         self._action_row.setSpacing(12)
-        self._action_row.addWidget(self.project_field, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._action_row.addStretch(1)
+        self._action_row.addWidget(self.project_field, 1, Qt.AlignmentFlag.AlignVCenter)
+        self._action_row.addWidget(self.fear_field, 2, Qt.AlignmentFlag.AlignVCenter)
         self._action_row.addWidget(self.lock_in, 0, Qt.AlignmentFlag.AlignVCenter)
         self.body.addLayout(self._chips_row)
         self.body.addLayout(self._action_row)
@@ -276,8 +290,10 @@ class PlanCard(Card):
         if text.strip() and self.task_field.has_error():
             self.task_field.set_error(None)
 
-    def _on_task_edited(self, _text: str) -> None:
+    def _on_task_edited(self, text: str) -> None:
         self._picked_title = None  # typed past the highlighted completion
+        if self.fear_field.text() and not self._fear_edited and text.strip().casefold() != self._fear_title:
+            self._set_fear(None)  # it was about another task
 
     def _make_completer(self, model: QStringListModel) -> QCompleter:
         c = QCompleter(model, self)
@@ -303,14 +319,14 @@ class PlanCard(Card):
             self._chips_row.addStretch(1)
 
     def _one_row_width(self) -> int:
-        return self.duration.sizeHint().width() + 12 + 200 + 12 + max(140, self.lock_in.sizeHint().width())
+        return self.duration.sizeHint().width() + 3 * 12 + 2 * _FIELD_MIN_WIDTH + max(140, self.lock_in.sizeHint().width())
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         # The row mode follows the width the parent gives us; never let the one-row grid's
         # minimum push the card wider (that would flip the mode back and forth).
         hint = super().minimumSizeHint()
         m = self._outer.contentsMargins()
-        two_row = max(self.duration.sizeHint().width(), 200 + 12 + 140) + m.left() + m.right()
+        two_row = max(self.duration.sizeHint().width(), 2 * (_FIELD_MIN_WIDTH + 12) + 140) + m.left() + m.right()
         return QSize(min(hint.width(), two_row), hint.height())
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
@@ -475,10 +491,27 @@ class PlanCard(Card):
             return None
         return self._last_project.get(title.casefold())
 
+    def _on_fear_edited(self, _text: str) -> None:
+        self._fear_edited = True
+
+    def fear(self) -> str | None:
+        """The user's own "What if I don't?": None = left alone (what they wrote for this task
+        before is used), "" = cleared on purpose."""
+        text = self.fear_field.text().strip()
+        return text if text or self._fear_edited else None
+
+    def _set_fear(self, text: str | None) -> None:
+        """Show what the user wrote earlier for the title now in the task field."""
+        self._fear_edited = False
+        self._fear_title = self.task_field.text().strip().casefold()
+        self.fear_field.set_text(text or "")
+
     def _on_title_completed(self, title: str) -> None:
         self._picked_title = None
         if self._ctx.engine.is_active:
             return  # Return on the row already started the session (see start())
+        if self.fear() is None:
+            self._set_fear(self._ctx.repo.fear_for_title(title))
         if not self.project_field.text().strip():
             project = self._last_project.get(title.casefold())
             if project:
@@ -581,11 +614,13 @@ class PlanCard(Card):
             self._prefill_title = None
             self.task_field.set_text("")
             self.project_field.set_text("")
+            self._set_fear(None)
             return
         self._planned_task_id = task.id
         self._prefill_title = task.title
         self.task_field.set_text(task.title, select=True)
         self.project_field.set_text(task.project or "")
+        self._set_fear(task.fear)
         self.set_minutes(task.minutes)
 
     def set_draft(self, title: str, minutes: int) -> None:
@@ -604,6 +639,7 @@ class PlanCard(Card):
         self.task_field.set_text(title)
         task = self._linked_task(title) if title else None
         self.project_field.set_text((task.project or "") if task is not None else "")
+        self._set_fear(task.fear if task is not None else None)
         self.set_minutes(minutes)
 
     def sync_prefill(self, task: PlannedTask | None) -> None:
@@ -611,6 +647,8 @@ class PlanCard(Card):
         if self._prefill_title is None or self.task_field.text() != self._prefill_title:
             return
         if task is not None and task.id == self._planned_task_id and task.title == self._prefill_title:
+            if not self._fear_edited and self.fear_field.text() != (task.fear or ""):
+                self._set_fear(task.fear)  # written on the Up next row meanwhile
             return
         selected = self.task_field.line_edit.hasSelectedText()
         self.prefill(task)
@@ -649,9 +687,15 @@ class PlanCard(Card):
             # Return on a completer row starts *before* the completer's ``activated`` fills the
             # project (a mouse pick fills it first): apply the past task's project here too.
             project = self._picked_project(title)
-        sid = engine.start(title, self.minutes(), project, planned_task_id=task.id if task is not None else None)
+        fear = self.fear()
+        sid = engine.start(
+            title, self.minutes(), project, planned_task_id=task.id if task is not None else None, fear=fear
+        )
         if sid is None:
             return None
+        if task is not None and self._fear_edited and clean_fear(fear) != task.fear:
+            self._ctx.repo.update_task(task.id, fear=fear)  # the task keeps what was written here
+        self._set_fear(None)
         self._planned_task_id = None
         self._prefill_title = None
         self._draft_title = None
@@ -738,7 +782,7 @@ class _TaskRow(ListRow):
         if bool(self.title.property("tone")) != bool(task.done):  # re-polish only on change
             self.title.set_tone("muted" if task.done else None)
         self.title.setAccessibleName(task.title)
-        self.setToolTip(task.title if not task.project else f"{task.title}\n{task.project}")
+        self.setToolTip("\n".join(t for t in (task.title, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "") if t))
         if self.minutes_badge.text() != fmt_preset(task.minutes):
             self.minutes_badge.set_text(fmt_preset(task.minutes))
         self.minutes_badge.setAccessibleName(f"{task.minutes} minutes — change length")
@@ -1012,6 +1056,8 @@ class UpNextCard(Card):
         super().__init__(padding=(20, 18, 20, 16), parent=parent)
         self._ctx = ctx
         self._undo = undo or UndoQueue(ctx, self)
+        self._fear_popover: Popover | None = None
+        self._fear_editor: TextField | None = None
         self._pending_delete: set[int] = set()
         self._tasks: list[PlannedTask] = []
         self._add_minutes = DEFAULT_TASK_MINUTES
@@ -1289,6 +1335,7 @@ class UpNextCard(Card):
         menu = Menu(self, delete_on_hide=True)
         menu.add_action("Edit", lambda: self.begin_edit(task_id), icon="edit", shortcut_text="F2")
         if not task.done:
+            menu.add_action("What if I don't?…", lambda: self.edit_fear(task_id), icon="flame")
             menu.add_action("Move to tomorrow", lambda: self.move_to_tomorrow(task_id), icon="calendar")
         menu.add_separator()
         menu.add_action("Delete", lambda: self.delete_task(task_id), icon="trash", shortcut_text="Del", danger=True)
@@ -1300,6 +1347,54 @@ class UpNextCard(Card):
         else:
             menu.popup_below(row.more_button, align="right")
         return menu
+
+    def edit_fear(self, task_id: int) -> Popover | None:
+        """Ask for (or change) the user's own "What if I don't?" of a task in a small popover."""
+        row = self.row_for(task_id)
+        task = self._task(task_id)
+        if row is None or task is None:
+            return None
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        lay.addWidget(Micro("What if I don't?", content))
+        field = TextField("In your own words", icon="flame", height=40, parent=content)
+        field.setFixedWidth(300)
+        field.set_max_length(FEAR_MAX)
+        field.line_edit.setAccessibleName("What if I don't?")
+        field.set_text(task.fear or "")
+        lay.addWidget(field)
+        note = Caption("Shown with every check-in and nudge about this task.", content)
+        lay.addWidget(note)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        save = Button("Save", "primary", size="sm", parent=content)
+        buttons.addWidget(save)
+        lay.addLayout(buttons)
+        pop = Popover(row.more_button, content, align="right")
+
+        def commit() -> None:
+            self._ctx.repo.update_task(task_id, fear=field.text())
+            pop.dismiss()
+            self._changed()
+            self.refresh()
+
+        save.clicked.connect(commit)
+        field.returnPressed.connect(commit)
+        pop.closed.connect(pop.deleteLater)
+        self._fear_popover, self._fear_editor = pop, field
+        pop.closed.connect(self._on_fear_closed)
+        pop.open()
+        field.line_edit.setFocus(Qt.FocusReason.PopupFocusReason)
+        return pop
+
+    def _on_fear_closed(self) -> None:
+        self._fear_popover = self._fear_editor = None
+
+    def fear_editor(self) -> TextField | None:
+        """The text field of the open "What if I don't?" popover (tests)."""
+        return self._fear_editor
 
     def last_menu(self) -> Menu | None:
         """The most recently opened row menu (tests)."""

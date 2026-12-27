@@ -19,12 +19,13 @@ from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QAbstractButton, QCompleter, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from madhura.core.days import ALL_DAYS, WEEKDAYS, WEEKENDS
-from madhura.core.models import Habit
+from madhura.core.models import FEAR_MAX, Habit, clean_fear
 from madhura.ui import fonts, icons, theme
 from madhura.ui.pages._habit_kit import CURATED_EMOJI, emoji_font, first_grapheme
 from madhura.ui.shortcuts_sheet import display_keys
 from madhura.ui.widgets.buttons import Button, LinkButton
 from madhura.ui.widgets.chips import ChipGroup, DayChips
+from madhura.ui.widgets.fear_note import FEAR_PLACEHOLDER
 from madhura.ui.widgets.inputs import Stepper, TextField, TimeField
 from madhura.ui.widgets.labels import Label, Micro
 from madhura.ui.widgets.popover import Popover
@@ -345,6 +346,13 @@ class HabitEditorSheet(SheetContent):
         self.cue_field.setToolTip("Stack it on something you already do")
         self.cue_field.returnPressed.connect(self.save)
         self.body.addWidget(self.cue_field)
+        self.body.addSpacing(10)
+        self.fear_field = TextField(FEAR_PLACEHOLDER, icon="flame", parent=self)
+        self.fear_field.set_max_length(FEAR_MAX)
+        self.fear_field.line_edit.setAccessibleName("What if I don't?")
+        self.fear_field.setToolTip("What happens if you skip it? Your words show up with every reminder")
+        self.fear_field.returnPressed.connect(self.save)
+        self.body.addWidget(self.fear_field)
         self.body.addSpacing(18)
         self.body.addWidget(Divider(self))
         self.body.addSpacing(14)
@@ -488,6 +496,7 @@ class HabitEditorSheet(SheetContent):
                     "urgent": h.urgent,
                     "focus_minutes": h.focus_minutes,
                     "project": h.project,
+                    "fear": h.fear,
                 }
             )
         else:
@@ -510,6 +519,8 @@ class HabitEditorSheet(SheetContent):
             self.set_emoji(data.get("emoji"))
         if "cue" in data:
             self.cue_field.set_text(str(data.get("cue") or ""))
+        if "fear" in data:
+            self.fear_field.set_text(str(data.get("fear") or ""))
         if "time" in data:
             t = data.get("time")
             if t:
@@ -649,6 +660,7 @@ class HabitEditorSheet(SheetContent):
             "urgent": bool(self.urgent_toggle.isChecked()),
             "focus_minutes": int(self.minutes.int_value()) if focus else None,
             "project": (project or None) if focus else None,
+            "fear": clean_fear(self.fear_field.text()),
         }
 
     def validate(self) -> bool:

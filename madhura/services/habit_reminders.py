@@ -402,6 +402,7 @@ class HabitReminderService(QObject):
                     detail=" · ".join(parts),
                     day=self._shown[h.id],
                     urgent=bool(h.urgent),
+                    fear=h.fear,
                 )
             )
         return out

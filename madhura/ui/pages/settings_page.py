@@ -27,6 +27,7 @@ from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from madhura import __version__
+from madhura.core.models import FEAR_MAX, clean_fear
 from madhura.data.settings import (
     CHECKIN_FAST_INTERVALS,
     CHECKIN_INTERVALS,
@@ -53,7 +54,7 @@ from madhura.ui.pages._settings_kit import (
 from madhura.ui.widgets.buttons import Button
 from madhura.ui.widgets.chips import DayChips, SegmentedControl
 from madhura.ui.widgets.empty_state import IconMedallion
-from madhura.ui.widgets.inputs import Slider, Stepper, TimeField
+from madhura.ui.widgets.inputs import Slider, Stepper, TextField, TimeField
 from madhura.ui.widgets.labels import Label
 from madhura.ui.widgets.menu import Menu
 from madhura.ui.widgets.page import PageHeader, PageScroll
@@ -276,6 +277,9 @@ class SettingsPage(PageScroll):
         self._syncers[key] = lambda k=key, w=stepper: w.set_value(int(self._get(k)))
         return self._row(group, key, title, description, stepper)
 
+    def _save_nudge_fear(self) -> None:
+        self._set("nudge_fear", clean_fear(self.fear_field.text()) or "")
+
     def request_nudge_mode(self, mode: Any) -> None:
         """Switch the nudge mode. Leaving strict mode during work hours asks you to type
         :data:`LEAVE_STRICT_PHRASE` first, so it takes a deliberate choice."""
@@ -421,6 +425,22 @@ class SettingsPage(PageScroll):
             "nudge_when_away",
             "Keep nudging when I'm away",
             "Nudges, habit reminders and check-ins keep coming while you're idle, away or full screen. Quiet mode still pauses them.",
+        )
+        self.fear_field = TextField("In your own words", icon="flame", height=36)
+        self.fear_field.setFixedWidth(260)
+        self.fear_field.set_max_length(FEAR_MAX)
+        self.fear_field.set_text(self._get("nudge_fear"))
+        self.fear_field.line_edit.setAccessibleName("What if I don't?")
+        self.fear_field.line_edit.editingFinished.connect(self._save_nudge_fear)
+        self._syncers["nudge_fear"] = lambda: (
+            None if self.fear_field.line_edit.hasFocus() else self.fear_field.set_text(self._get("nudge_fear"))
+        )
+        self._row(
+            g,
+            "nudge_fear",
+            "What if I don't?",
+            "Shown with nudges about anything that has no answer of its own. Habits and tasks can each have theirs.",
+            self.fear_field,
         )
         self._step(g, "rest_budget_minutes", "Rest budget", "Strict mode: rest you can log per day, breaks included.", 0, 240, 5)
         self._step(g, "rest_max_minutes", "Longest rest", "Strict mode: the most one rest can be.", 5, 30, 5)

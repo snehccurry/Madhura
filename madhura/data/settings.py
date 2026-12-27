@@ -14,6 +14,7 @@ from typing import Any
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 
+from madhura.core.models import FEAR_MAX
 from madhura.core.nudges import HHMM_RE
 
 __all__ = [
@@ -94,6 +95,8 @@ class Settings:
     auto_start_break: bool = False
     nudge_mode: str = "gentle"
     nudge_idle_minutes: int = 5
+    #: "What if I don't?" for nudges about something without its own, in the user's words.
+    nudge_fear: str = ""
     work_days: int = 31
     work_start: str = "09:00"
     work_end: str = "18:00"
@@ -149,6 +152,10 @@ def _int_range(lo: int, hi: int, multiple: int | None = None) -> Callable[[Any],
     return check
 
 
+def _short_text(limit: int) -> Callable[[Any], bool]:
+    return lambda v: isinstance(v, str) and len(v) <= limit
+
+
 def _hhmm(v: Any) -> bool:
     return isinstance(v, str) and bool(HHMM_RE.match(v))
 
@@ -184,6 +191,7 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "auto_start_break": _is_bool,
     "nudge_mode": _choice(NUDGE_MODES),
     "nudge_idle_minutes": _int_range(1, 60),
+    "nudge_fear": _short_text(FEAR_MAX),
     "work_days": _int_range(0, 127),
     "work_start": _hhmm,
     "work_end": _hhmm,

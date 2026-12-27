@@ -470,7 +470,9 @@ class WrapUpSheet(SheetContent):
         self.refresh()
 
         def undo() -> None:
-            new_id = repo.add_task(task.title, task.minutes, task.project, plan_date=task.plan_date, position=task.position)
+            new_id = repo.add_task(
+                task.title, task.minutes, task.project, plan_date=task.plan_date, position=task.position, fear=task.fear
+            )
             repo.update_task(new_id, created_at=task.created_at)
             self._changed("tasks")
             self._refresh_if_open()

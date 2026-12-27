@@ -95,6 +95,8 @@ SHOTS: tuple[str, ...] = (
     "focus_break",
     "nudge_popup",
     "habit_reminder",
+    "habit_reminders",
+    "strict_nudge",
     "onboarding_1",
     "onboarding_2",
     "onboarding_3",
@@ -556,7 +558,8 @@ class Shooter:
         self.show_page("habits")
         self.grab_window("habits")
         habits = window.page("habits")
-        editor = habits.new_habit("Work deeply on your main project")
+        editor = habits.new_habit("Take your medicine")
+        editor.fear_field.set_text("I'll lose my hair")
         self.pump(8)
         self.grab_window("habit_editor")
         editor.close_sheet()
@@ -731,9 +734,18 @@ class Shooter:
         nudge.dismiss(animate=False)
         self.pump(4)
 
+        from madhura.ui.overlays.strict_nudge import StrictNudgeOverlay
+
+        strict = StrictNudgeOverlay(ctx, ctx.nudges, "next")
+        strict.present()
+        self.pump(8)
+        self.save(strict.grab(), "strict_nudge")
+        strict.dismiss()
+        self.pump(4)
+
         # A habit reminder: a habit due a minute from now.
         due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
-        ctx.repo.add_habit("Stretch for five minutes", "🧘", "After a focus block", due)
+        ctx.repo.add_habit("Take your medicine", "💊", "After breakfast", due, fear="I'll lose my hair")
         ctx.events.data_changed.emit("habits")
         self.pump(4)
         self.advance(150, 30, answer=None)
@@ -742,6 +754,17 @@ class Shooter:
         reminder = ctx.habit_reminders.popup
         assert reminder is not None and reminder.isVisible(), "no habit reminder"
         self.compose_panels([reminder], "habit_reminder")
+
+        # Several at once, one of them without words of its own.
+        due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
+        ctx.repo.add_habit("Shower", "🚿", None, due, fear="Clients notice, and I lose them")
+        ctx.repo.add_habit("Stretch for five minutes", "🧘", None, due)
+        ctx.events.data_changed.emit("habits")
+        self.pump(4)
+        self.advance(150, 30, answer=None)
+        ctx.habit_reminders.check()
+        self.pump(8)
+        self.compose_panels([ctx.habit_reminders.popup], "habit_reminders")
 
     def _freeze_countdown(self, countdown: Any, bar: Any, fraction: float = 0.8) -> None:
         """Wall-clock countdown bars (reason step, away panel): stop them at a fixed point."""

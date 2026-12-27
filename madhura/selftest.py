@@ -128,6 +128,7 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.widgets.checkbox",
     "madhura.ui.widgets.chips",
     "madhura.ui.widgets.empty_state",
+    "madhura.ui.widgets.fear_note",
     "madhura.ui.widgets.inputs",
     "madhura.ui.widgets.labels",
     "madhura.ui.widgets.list_row",

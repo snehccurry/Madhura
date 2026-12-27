@@ -96,6 +96,13 @@ HABITS: tuple[tuple[str, str | None, str | None, str | None, int, int | None, st
     ("Plan tomorrow", "📝", "Wrap-up", "17:45", 31, None, None),
 )
 
+#: "What if I don't?" as this imaginary user would have written it (habit name or task title).
+FEARS: dict[str, str] = {
+    "Prepare slides for Thursday's sync": "Northwind goes with the other team",
+    "Refactor the onboarding flow and remove the legacy settings code": "New users give up on the first screen, like last time",
+    "Move your body": "My back hurts all week again",
+}
+
 _CAPTURES = (
     "Look into the flaky CI test on Windows",
     "Book the dentist",
@@ -276,6 +283,8 @@ def _seed_tasks(repo: Any, today: date, work_days: int) -> int:
         tid = repo.add_task(title, minutes, project, plan_date=today)
         if done:
             repo.set_task_done(tid, True)
+        elif title in FEARS:
+            repo.update_task(tid, fear=FEARS[title])
         n += 1
     carried = (("Update the README screenshots", 25, "Madhura"), ("Book the venue for the offsite", 15, None))
     for title, minutes, project in carried:
@@ -290,7 +299,7 @@ def _seed_habits(repo: Any, rng: random.Random, first: date, today: date, now: d
     created = datetime.combine(first, time(9, 0))
     for name, emoji, cue, at, days, focus_minutes, project in HABITS:
         hid = repo.add_habit(name, emoji, cue, at, days, True, False, focus_minutes, project)
-        repo.update_habit(hid, created_at=created)
+        repo.update_habit(hid, created_at=created, fear=FEARS.get(name))
         n_habits += 1
         rate = rng.uniform(0.62, 0.9)
         d = first

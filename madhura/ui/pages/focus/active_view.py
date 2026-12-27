@@ -55,6 +55,7 @@ from madhura.ui.shortcuts_sheet import display_keys
 from madhura.ui.widgets._common import fill_rounded
 from madhura.ui.widgets.buttons import Button, IconButton
 from madhura.ui.widgets.chips import Chip
+from madhura.ui.widgets.fear_note import FEAR_LABEL
 from madhura.ui.widgets.inputs import TextField
 from madhura.ui.widgets.labels import Badge, Caption, Label, Micro
 from madhura.ui.widgets.menu import Menu
@@ -826,6 +827,12 @@ class ActiveView(QWidget):
         row.addStretch(1)
         self.meta_row = meta
         col.addWidget(meta)
+        self._fear_gap = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        col.addItem(self._fear_gap)
+        #: "If I don't: …" in the user's own words (hidden without them).
+        self.fear_label = ClampedText("label", 2, self._column, token="warning")
+        self.fear_label.hide()
+        col.addWidget(self.fear_label)
 
     def _build_controls(self, col: QVBoxLayout) -> None:
         self.controls = QWidget(self._column)
@@ -1147,6 +1154,7 @@ class ActiveView(QWidget):
             w.setVisible(focus_mode)
         for w in (self.break_title, self.break_controls, self.next_box):
             w.setVisible(break_mode)
+        self._sync_fear()
         self._strip_gap_top.changeSize(0, 16 if focus_mode else 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self._controls_gap.changeSize(0, 20 if focus_mode else 24, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self._column.layout().invalidate()
@@ -1170,6 +1178,7 @@ class ActiveView(QWidget):
     def _sync_focus_static(self, state: str) -> None:
         engine = self._ctx.engine
         self.title.set_text(engine.task)
+        self._sync_fear()
         self._sync_project_badge()
         paused = state == "paused"
         if paused:
@@ -1186,6 +1195,13 @@ class ActiveView(QWidget):
         self.extend_button.setEnabled(can_extend)
         self.extend_button.setToolTip(f"Add {EXTEND_MINUTES} minutes" if can_extend else "Sessions are capped at 8 hours")
         self._update_top_spacer()
+
+    def _sync_fear(self) -> None:
+        fear = self._ctx.engine.fear if self._mode == "focus" else None
+        self.fear_label.set_text(f"{FEAR_LABEL}: {fear}" if fear else "")
+        self.fear_label.setVisible(bool(fear))
+        self._fear_gap.changeSize(0, 8 if fear else 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._column.layout().invalidate()
 
     def _sync_project_badge(self) -> None:
         project = self._ctx.engine.project if self._mode == "focus" else None

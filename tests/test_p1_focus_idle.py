@@ -556,7 +556,7 @@ def test_row_menu_actions(focus: AppContext) -> None:  # noqa: F811
     up = _up(focus)
     menu = up.open_menu(a)
     texts = [act.text() for act in menu.actions() if not act.isSeparator()]
-    assert texts == ["Edit", "Move to tomorrow", "Delete"]
+    assert texts == ["Edit", "What if I don't?…", "Move to tomorrow", "Delete"]
     menu.close()
     menu = up.open_menu(b)
     assert [act.text() for act in menu.actions() if not act.isSeparator()] == ["Edit", "Delete"]

@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from madhura.core.days import is_work_day
-from madhura.core.models import PlannedTask, Session, from_iso, to_date_str, to_iso
+from madhura.core.models import PlannedTask, Session, clean_fear, from_iso, to_date_str, to_iso
 from madhura.core.nudges import in_work_hours, work_window
 from madhura.core.timefmt import fmt_preset
 from madhura.services.attention import holds_nudges
@@ -340,6 +340,21 @@ class NudgeService(QObject):
                 sid = int(last.id)
                 return "Continue", last.task, "", lambda: self._continue(sid)
         return "Plan now", None, "", self._plan_now
+
+    def fear(self) -> str | None:
+        """The user's own "What if I don't?" for what the primary action is about: the paused
+        session, the first Up next task or the last session; else the one they wrote for nudges in
+        Settings. None when they wrote none."""
+        engine = self._ctx.engine
+        fallback = clean_fear(self._ctx.settings.get("nudge_fear"))
+        if str(engine.state) == "paused":
+            return engine.fear or fallback
+        task = self.first_task()
+        if task is not None:
+            return clean_fear(task.fear) or fallback
+        verb, title, _suffix, _cb = self.primary_parts()
+        last = self.last_session() if verb == "Continue" and title else None
+        return (clean_fear(last.fear) if last is not None else None) or fallback
 
     def primary_action(self) -> tuple[str, Callable[[], None]]:
         """Label + callback of the one-click primary action.

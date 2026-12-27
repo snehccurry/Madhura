@@ -24,7 +24,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from madhura.core.clock import Clock
 from madhura.core.days import day_bounds, logical_date
-from madhura.core.models import Outcome, ValueEnum
+from madhura.core.models import Outcome, ValueEnum, clean_fear
 
 __all__ = [
     "EngineState",
@@ -141,6 +141,7 @@ class FocusEngine(QObject):
         self._task = ""
         self._project: str | None = None
         self._planned_task_id: int | None = None
+        self._fear: str | None = None
         self._planned = 0
         self._started_at: datetime | None = None
         self._focused_before = 0.0
@@ -187,6 +188,11 @@ class FocusEngine(QObject):
     def planned_task_id(self) -> int | None:
         """Up next task the session was started from."""
         return self._planned_task_id
+
+    @property
+    def fear(self) -> str | None:
+        """"What if I don't?" of the current session, in the user's own words (None = none)."""
+        return self._fear
 
     @property
     def planned_seconds(self) -> int:
@@ -411,8 +417,13 @@ class FocusEngine(QObject):
         minutes: float | None,
         project: str | None = None,
         planned_task_id: int | None = None,
+        fear: str | None = None,
     ) -> int | None:
-        """Start a focus session (valid in IDLE and BREAK). Returns the session id or None."""
+        """Start a focus session (valid in IDLE and BREAK). Returns the session id or None.
+
+        *fear* is the user's own "What if I don't?"; None reuses what they wrote on the Up next
+        task or for the last session with this title, "" means none.
+        """
         title = (task or "").strip()
         if not title:
             log.info("start() ignored: empty task")
@@ -435,17 +446,19 @@ class FocusEngine(QObject):
         minutes_f = min(float(MAX_SESSION_MINUTES), max(1.0, minutes_f))
         planned = int(round(minutes_f * 60))
         proj = (project or "").strip() or None
+        fear = self._own_words(title, planned_task_id) if fear is None else clean_fear(fear)
         now = self._clock.time()
         started = self._clock.now().replace(microsecond=0)
         try:
             with self._repo.transaction():
-                sid = self._repo.create_session(title, proj, planned_task_id, started, planned)
+                sid = self._repo.create_session(title, proj, planned_task_id, started, planned, fear)
                 self._reset_session_fields()
                 self._reset_break_fields()
                 self._session_id = sid
                 self._task = title
                 self._project = proj
                 self._planned_task_id = planned_task_id
+                self._fear = fear
                 self._planned = planned
                 self._started_at = started
                 self._segment_start = now
@@ -468,6 +481,29 @@ class FocusEngine(QObject):
             return sid
         self._emit_tick()
         return sid
+
+    def _own_words(self, title: str, planned_task_id: int | None) -> str | None:
+        try:
+            task = self._repo.get_task(planned_task_id) if planned_task_id is not None else None
+            if task is not None and task.fear:
+                return clean_fear(task.fear)
+            return self._repo.fear_for_title(title)
+        except sqlite3.Error:
+            log.exception("Could not read the fear for a session")
+            return None
+
+    def set_fear(self, text: str | None) -> bool:
+        """Change the running session's "What if I don't?" (the user's own words)."""
+        if not self.is_active or self._session_id is None:
+            return False
+        fear = clean_fear(text)
+        try:
+            self._repo.update_session(self._session_id, fear=fear)
+        except sqlite3.Error:
+            log.exception("Could not save the fear")
+            return False
+        self._fear = fear
+        return True
 
     def pause(self, at: float | None = None) -> None:
         """Pause FOCUS. *at* (epoch) makes the pause retroactive, clamped to the segment start."""
@@ -865,6 +901,7 @@ class FocusEngine(QObject):
             snap = self._valid_snapshot(self._repo.kv_get(SNAPSHOT_KEY))
             keep_id: int | None = None
             started_at: datetime | None = None
+            fear: str | None = None
             if snap is not None and snap["state"] in (EngineState.FOCUS.value, EngineState.PAUSED.value):
                 row = self._repo.get_session(snap["session_id"])
                 if row is None or row.outcome is not Outcome.ACTIVE:
@@ -872,6 +909,7 @@ class FocusEngine(QObject):
                 else:
                     keep_id = row.id
                     started_at = row.started_at
+                    fear = clean_fear(row.fear)
             with self._repo.transaction():
                 self._close_orphans(keep_id)
                 if snap is None:
@@ -919,6 +957,7 @@ class FocusEngine(QObject):
         self._planned_task_id = snap.get("planned_task_id")
         self._planned = int(snap["planned_seconds"])
         self._started_at = started_at
+        self._fear = fear
         self._focused_before = float(snap.get("focused_before") or 0.0)
         self._paused_before = float(snap.get("paused_before") or 0.0)
         self._break_start = None

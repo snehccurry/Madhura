@@ -63,17 +63,18 @@ def test_pre_migration_backup_keeps_last_two(tmp_path: Path, monkeypatch: pytest
     conn = dbmod.connect(path)
     dbmod.migrate(conn, path)
     conn.execute("INSERT INTO kv(key, value) VALUES ('k', '1')")
-    # Pretend future versions 2..4 exist and migrate step by step.
-    for version in (2, 3, 4):
+    # Pretend three future versions exist and migrate step by step.
+    now = dbmod.SCHEMA_VERSION
+    for version in (now + 1, now + 2, now + 3):
         monkeypatch.setitem(dbmod.MIGRATIONS, version, [f"CREATE TABLE t{version}(x)"])
         monkeypatch.setattr(dbmod, "SCHEMA_VERSION", version)
         assert dbmod.migrate(conn, path) == version - 1
         assert (path.parent / f"madhura.db.bak-v{version - 1}").exists()
     backups = sorted(p.name for p in tmp_path.glob("madhura.db.bak-v*"))
-    assert backups == ["madhura.db.bak-v2", "madhura.db.bak-v3"]
-    copy = sqlite3.connect(tmp_path / "madhura.db.bak-v3")
+    assert backups == [f"madhura.db.bak-v{now + 1}", f"madhura.db.bak-v{now + 2}"]
+    copy = sqlite3.connect(tmp_path / f"madhura.db.bak-v{now + 2}")
     assert copy.execute("SELECT value FROM kv WHERE key='k'").fetchone()[0] == "1"
-    assert dbmod.user_version(copy) == 3
+    assert dbmod.user_version(copy) == now + 2
     copy.close()
     conn.close()
 
@@ -82,11 +83,12 @@ def test_failed_migration_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyP
     path = tmp_path / "madhura.db"
     conn = dbmod.connect(path)
     dbmod.migrate(conn, path)
-    monkeypatch.setitem(dbmod.MIGRATIONS, 2, ["CREATE TABLE ok(x)", "THIS IS NOT SQL"])
-    monkeypatch.setattr(dbmod, "SCHEMA_VERSION", 2)
+    now = dbmod.SCHEMA_VERSION
+    monkeypatch.setitem(dbmod.MIGRATIONS, now + 1, ["CREATE TABLE ok(x)", "THIS IS NOT SQL"])
+    monkeypatch.setattr(dbmod, "SCHEMA_VERSION", now + 1)
     with pytest.raises(sqlite3.Error):
         dbmod.migrate(conn, path)
-    assert dbmod.user_version(conn) == 1
+    assert dbmod.user_version(conn) == now
     assert "ok" not in table_names(conn)
     conn.close()
 

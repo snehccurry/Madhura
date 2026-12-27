@@ -27,6 +27,7 @@ from madhura.core.models import (
     Outcome,
     PlannedTask,
     Session,
+    clean_fear,
     from_date_str,
     from_iso,
     to_date_str,
@@ -52,9 +53,10 @@ _SESSION_FIELDS = {
     "paused_seconds",
     "outcome",
     "note",
+    "fear",
 }
 _SESSION_INT_FIELDS = {"planned_seconds", "focused_seconds", "paused_seconds"}
-_TASK_FIELDS = {"title", "project", "minutes", "plan_date", "position", "done", "created_at", "completed_at"}
+_TASK_FIELDS = {"title", "project", "minutes", "plan_date", "position", "done", "created_at", "completed_at", "fear"}
 _HABIT_FIELDS = {
     "name",
     "emoji",
@@ -68,6 +70,7 @@ _HABIT_FIELDS = {
     "position",
     "archived",
     "created_at",
+    "fear",
 }
 _TABLES = ("checkins", "captures", "habit_logs", "sessions", "tasks", "habits", "day_notes", "kv")
 _RESPONSES = {r.value for r in CheckInResponse}
@@ -216,6 +219,7 @@ class Repository:
             paused_seconds=int(row["paused_seconds"]),
             outcome=outcome,
             note=row["note"],
+            fear=row["fear"],
         )
 
     @staticmethod
@@ -240,6 +244,7 @@ class Repository:
             done=bool(row["done"]),
             created_at=from_iso(row["created_at"]),  # type: ignore[arg-type]
             completed_at=from_iso(row["completed_at"]),
+            fear=row["fear"],
         )
 
     @staticmethod
@@ -258,6 +263,7 @@ class Repository:
             position=int(row["position"]),
             archived=bool(row["archived"]),
             created_at=from_iso(row["created_at"]),  # type: ignore[arg-type]
+            fear=row["fear"],
         )
 
     @staticmethod
@@ -300,12 +306,13 @@ class Repository:
         planned_task_id: int | None,
         started_at: datetime,
         planned_seconds: int,
+        fear: str | None = None,
     ) -> int:
         """Insert an 'active' session row; returns its id."""
         cur = self._exec(
-            "INSERT INTO sessions(task, project, planned_task_id, started_at, planned_seconds, outcome)"
-            " VALUES (?, ?, ?, ?, ?, 'active')",
-            (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds))),
+            "INSERT INTO sessions(task, project, planned_task_id, started_at, planned_seconds, fear, outcome)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'active')",
+            (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds)), clean_fear(fear)),
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
@@ -318,7 +325,17 @@ class Repository:
             fields["outcome"] = Outcome(_sql_value(fields["outcome"]))
         if "project" in fields:
             fields["project"] = _opt_str(fields["project"])
+        if "fear" in fields:
+            fields["fear"] = clean_fear(fields["fear"])
         self._update("sessions", _SESSION_FIELDS, session_id, fields)
+
+    def fear_for_title(self, title: str) -> str | None:
+        """The user's own words from the last session called *title* (None when that had none)."""
+        row = self._one(
+            "SELECT fear FROM sessions WHERE task = ? COLLATE NOCASE ORDER BY started_at DESC, id DESC LIMIT 1",
+            ((title or "").strip(),),
+        )
+        return clean_fear(row["fear"]) if row else None
 
     def get_session(self, session_id: int) -> Session | None:
         """Session by id, or None."""
@@ -490,6 +507,7 @@ class Repository:
         project: str | None = None,
         plan_date: date | None = None,
         position: int | None = None,
+        fear: str | None = None,
     ) -> int:
         """Add an Up next task (appended unless *position* given); returns its id."""
         title = (title or "").strip()
@@ -505,9 +523,9 @@ class Repository:
                     (to_date_str(d), int(position)),
                 )
             cur = self._exec(
-                "INSERT INTO tasks(title, project, minutes, plan_date, position, done, created_at)"
-                " VALUES (?, ?, ?, ?, ?, 0, ?)",
-                (title, _opt_str(project), int(minutes), to_date_str(d), int(position), to_iso(self._now())),
+                "INSERT INTO tasks(title, project, minutes, plan_date, position, done, created_at, fear)"
+                " VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (title, _opt_str(project), int(minutes), to_date_str(d), int(position), to_iso(self._now()), clean_fear(fear)),
             )
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
@@ -528,6 +546,8 @@ class Repository:
         """Update task columns (title, project, minutes, plan_date, position, done, ...)."""
         if "project" in fields:
             fields["project"] = _opt_str(fields["project"])
+        if "fear" in fields:
+            fields["fear"] = clean_fear(fields["fear"])
         self._update("tasks", _TASK_FIELDS, task_id, fields)
 
     def delete_task(self, task_id: int) -> None:
@@ -580,6 +600,7 @@ class Repository:
         urgent: bool = False,
         focus_minutes: int | None = None,
         project: str | None = None,
+        fear: str | None = None,
     ) -> int:
         """Add a habit at the end of the list; returns its id."""
         name = (name or "").strip()
@@ -589,7 +610,7 @@ class Repository:
         position = 0 if row is None or row["p"] is None else int(row["p"]) + 1
         cur = self._exec(
             "INSERT INTO habits(name, emoji, cue, time, days, reminder, urgent, focus_minutes, project,"
-            " position, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            " position, archived, created_at, fear) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
             (
                 name,
                 _opt_str(emoji),
@@ -602,6 +623,7 @@ class Repository:
                 _opt_str(project),
                 position,
                 to_iso(self._now()),
+                clean_fear(fear),
             ),
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
@@ -611,6 +633,8 @@ class Repository:
         for key in ("emoji", "cue", "time", "project"):
             if key in fields:
                 fields[key] = _opt_str(fields[key])
+        if "fear" in fields:
+            fields["fear"] = clean_fear(fields["fear"])
         self._update("habits", _HABIT_FIELDS, habit_id, fields)
 
     def get_habit(self, habit_id: int) -> Habit | None:
