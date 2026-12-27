@@ -61,7 +61,7 @@ def release_context(ctx: AppContext) -> None:
     if isinstance(pill_window, QObject) and isValid(pill_window):
         pill_window.hide()
         pill_window.deleteLater()
-    names = ("pill", "checkins", "nudges", "away", "habit_reminders", "day_watcher", "tray",
+    names = ("pill", "checkins", "nudges", "away", "habit_reminders", "goal_reminders", "day_watcher", "tray",
              "engine", "attention", "sound", "notifier", "settings", "theme", "events")
     for name in names:
         obj = getattr(ctx, name, None)

@@ -1,0 +1,99 @@
+"""Goals in the repository: chain order, placing, moving between days, people, undo of a delete."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from madhura.core.clock import FakeClock
+from madhura.data.repository import Repository
+
+DAY = date(2026, 10, 14)
+NEXT = DAY + timedelta(days=1)
+
+
+@pytest.fixture
+def repo() -> Repository:
+    r = Repository(":memory:", FakeClock(datetime(2026, 10, 14, 10, 0)))
+    yield r
+    r.close()
+
+
+def titles(repo: Repository, d: date = DAY) -> list[str]:
+    return [t.title for t in repo.tasks_for_date(d)]
+
+
+def test_a_goal_with_a_time_is_read_in_time_order(repo: Repository) -> None:
+    repo.add_task("walk", plan_date=DAY)
+    repo.add_task("late", plan_date=DAY, at="15:00")
+    repo.add_task("read", plan_date=DAY)
+    repo.add_task("early", plan_date=DAY, at="09:00")
+    assert titles(repo) == ["walk", "early", "late", "read"]
+    assert [t.title for t in repo.tasks_between(DAY, NEXT)] == ["walk", "early", "late", "read"]
+
+
+def test_the_day_start_hour_decides_what_is_late(repo: Repository) -> None:
+    repo.add_task("night", plan_date=DAY, at="01:00")
+    repo.add_task("evening", plan_date=DAY, at="22:00")
+    assert titles(repo) == ["evening", "night"]
+    repo.day_start_fn = lambda: 0
+    assert titles(repo) == ["night", "evening"]
+
+
+def test_place_in_the_middle_renumbers_the_day(repo: Repository) -> None:
+    a, b, c = (repo.add_task(t, plan_date=DAY) for t in "abc")
+    assert repo.place_task(c, DAY, 1) == 1
+    assert titles(repo) == ["a", "c", "b"]
+    assert [t.position for t in repo.tasks_for_date(DAY)] == [0, 1, 2]
+    assert repo.place_task(a, DAY) == 2
+    assert titles(repo) == ["c", "b", "a"]
+    assert b
+
+
+def test_place_moves_to_another_day_and_keeps_times_in_order(repo: Repository) -> None:
+    a = repo.add_task("a", plan_date=DAY, at="10:00")
+    repo.add_task("x", plan_date=NEXT, at="09:00")
+    repo.add_task("y", plan_date=NEXT)
+    repo.add_task("z", plan_date=NEXT, at="11:00")
+    assert repo.place_task(a, NEXT, 0) == 1  # not before 09:00
+    assert titles(repo, NEXT) == ["x", "a", "y", "z"]
+    assert titles(repo) == []
+    assert repo.place_task(a, NEXT, 9) == 2  # not after 11:00
+    assert titles(repo, NEXT) == ["x", "y", "a", "z"]
+
+
+def test_place_a_goal_that_is_gone(repo: Repository) -> None:
+    assert repo.place_task(99, DAY, 0) is None
+
+
+def test_restore_brings_back_every_field(repo: Repository) -> None:
+    repo.add_task("first", plan_date=DAY)
+    tid = repo.add_task("Call", 45, "Home", DAY, fear="it rings out", person="Riya", at="15:00")
+    repo.set_task_done(tid, True)
+    before = repo.get_task(tid)
+    repo.delete_task(tid)
+    assert titles(repo) == ["first"]
+    assert repo.restore_task(before) == tid  # type: ignore[arg-type]
+    assert repo.get_task(tid) == before
+
+
+def test_restore_after_the_id_was_taken_gets_a_new_one(repo: Repository) -> None:
+    tid = repo.add_task("old", plan_date=DAY)
+    old = repo.get_task(tid)
+    repo.delete_task(tid)
+    again = repo.add_task("new", plan_date=DAY)
+    assert again == tid  # SQLite hands out the highest free id
+    back = repo.restore_task(old)  # type: ignore[arg-type]
+    assert back != tid
+    assert sorted(titles(repo)) == ["new", "old"]
+
+
+def test_tasks_with_a_person(repo: Repository) -> None:
+    repo.add_task("then", plan_date=DAY - timedelta(days=3), person="Riya")
+    repo.add_task("later", plan_date=NEXT, person="riya", at="15:00")
+    repo.add_task("sooner", plan_date=NEXT, person="Riya", at="09:00")
+    repo.add_task("other", plan_date=NEXT, person="Leo")
+    assert [t.title for t in repo.tasks_with("RIYA", DAY)] == ["sooner", "later"]
+    assert [t.title for t in repo.tasks_with("Riya")] == ["then", "sooner", "later"]
+    assert repo.tasks_with("Nobody") == []

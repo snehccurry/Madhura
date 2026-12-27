@@ -687,7 +687,7 @@ def test_habit_reminders_popup_hold_during_focus_and_done(journey: Journey) -> N
     j.write_settings(onboarded=True, reduce_motion=True, checkin_enabled=False)
     ctx = j.boot()
     window = j.window
-    j.qtbot.keyClick(window, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
+    j.qtbot.keyClick(window, Qt.Key.Key_3, Qt.KeyboardModifier.ControlModifier)
     assert window.current_page() == "habits"
     page = window.page("habits")
     assert page.is_empty()
@@ -977,7 +977,7 @@ def test_insights_render_all_ranges_on_demo_data_then_wrap_up(journey: Journey) 
     assert j.idle.up_next.tasks() and j.idle.parking_lot.rows()
     assert j.idle.parking_lot.isVisible()
 
-    j.qtbot.keyClick(window, Qt.Key.Key_3, Qt.KeyboardModifier.ControlModifier)
+    j.qtbot.keyClick(window, Qt.Key.Key_4, Qt.KeyboardModifier.ControlModifier)
     page = window.page("insights")
     assert window.current_page() == "insights" and not page.is_empty_state()
     for key in ("7d", "30d", "12w"):
@@ -1049,7 +1049,7 @@ def _visit_all_pages_and_check_theme(j: Journey) -> None:
     assert app_pal.color(QPalette.ColorRole.Window).name() == QColor(pal.bg).name()
     assert app_pal.color(QPalette.ColorRole.WindowText).name() == QColor(pal.text).name()
     window = j.window
-    for key in ("focus", "habits", "insights", "settings"):
+    for key in ("focus", "plan", "habits", "insights", "settings"):
         window.show_page(key)
         j.settle(180)  # page cross-fade
         page = window.page(key)

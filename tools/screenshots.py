@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-#: The full set (72 files) is for review, not for the repository; ``build/`` is git-ignored.
+#: The full set (98 files) is for review, not for the repository; ``build/`` is git-ignored.
 DEFAULT_OUT = REPO_ROOT / "build" / "screenshots"
 #: Where ``--readme`` writes the curated set the README and docs link to.
 README_OUT = REPO_ROOT / "docs" / "screenshots"
@@ -66,6 +66,12 @@ EMOJI_FONTS: tuple[str, ...] = (
 SHOTS: tuple[str, ...] = (
     "focus_idle",
     "focus_idle_full",
+    "plan",
+    "plan_full",
+    "plan_typing",
+    "plan_person",
+    "plan_small",
+    "goal_editor",
     "habits",
     "habit_editor",
     "insights_7d",
@@ -97,12 +103,15 @@ SHOTS: tuple[str, ...] = (
     "nudge_popup",
     "habit_reminder",
     "habit_reminders",
+    "goal_reminder",
+    "goal_reminders",
     "strict_nudge",
     "onboarding_1",
     "onboarding_2",
     "onboarding_3",
     "onboarding_4",
     "focus_empty",
+    "plan_empty",
     "habits_empty",
     "insights_empty",
 )
@@ -118,6 +127,8 @@ README_SHOTS: tuple[tuple[str, str, str], ...] = (
     ("pill_states", "dark", "pill-states-dark.png"),
     ("session_complete", "dark", "session-complete-dark.png"),
     ("nudge_popup", "dark", "nudge-dark.png"),
+    ("plan", "dark", "plan-dark.png"),
+    ("goal_reminder", "dark", "goal-reminder-dark.png"),
     ("habits", "dark", "habits-dark.png"),
     ("habit_reminder", "dark", "habit-reminder-dark.png"),
     ("insights_30d", "dark", "insights-30d-dark.png"),
@@ -503,6 +514,8 @@ class Shooter:
         """Wall-clock timers must not change what is on screen between runs."""
         if ctx.habit_reminders is not None:
             ctx.habit_reminders.stop()
+        if ctx.goal_reminders is not None:
+            ctx.goal_reminders.stop()
         if ctx.day_watcher is not None:
             ctx.day_watcher.stop()
         ctx.attention.stop()
@@ -570,6 +583,8 @@ class Shooter:
         idle = window.page("focus").idle_view
         self.grab_full(idle.column, "focus_idle_full")
 
+        self.plan_screens()
+
         self.show_page("habits")
         self.grab_window("habits")
         habits = window.page("habits")
@@ -625,6 +640,36 @@ class Shooter:
         self.pump(6)
         self.grab_window("wrap_up")
         sheet.close_sheet()
+        self.pump(8)
+
+    def plan_screens(self) -> None:
+        """The chain of goals: at rest, while typing, for one person, in the smallest window."""
+        window = self.window
+        self.show_page("plan")
+        plan = window.page("plan")
+        self.grab_window("plan")
+        self.grab_full(plan.column, "plan_full")
+        plan.open_line(self.ctx.today(), 3)
+        plan.line.field.line_edit.setText("Send Leo the agenda 13:30 15m")
+        self.pump(8)
+        self.grab_window("plan_typing")
+        plan.line.clear()
+        plan.close_line()
+        plan.set_person("Maya")
+        self.pump(6)
+        self.grab_window("plan_person")
+        plan.set_person(None)
+        plan.scroll_to_top()
+        window.resize(window.minimumSize())
+        self.pump(8)
+        self.grab_window("plan_small")
+        window.resize(*WINDOW_SIZE)
+        self.pump(8)
+        call = next(g for g in plan.goals_of(self.ctx.today()) if g.person)
+        editor = plan.edit_goal(call.id)
+        self.pump(8)
+        self.grab_window("goal_editor")
+        editor.close_sheet()
         self.pump(8)
 
     # ------------------------------------------------------------------ a focus session
@@ -780,6 +825,39 @@ class Shooter:
         ctx.habit_reminders.check()
         self.pump(8)
         self.compose_panels([ctx.habit_reminders.popup], "habit_reminders")
+        for habit_id in list(ctx.habit_reminders.shown_ids()):
+            ctx.habit_reminders.mark(habit_id, "done")
+        ctx.habit_reminders.check()
+        self.pump(4)
+        self.goal_reminders()
+
+    def goal_reminders(self) -> None:
+        """A planned goal whose time has come: one with a person, then several."""
+        if not (self.wanted("goal_reminder") or self.wanted("goal_reminders")):
+            return
+        ctx = self.ctx
+        ctx.goal_reminders.check()
+        due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
+        call = next(g for g in ctx.repo.tasks_for_date(ctx.today()) if g.person)
+        ctx.repo.update_task(call.id, at=due, fear="They book someone else")
+        ctx.goal_reminders.check()
+        self.clock.advance(90)
+        ctx.goal_reminders.check()
+        self.pump(8)
+        popup = ctx.goal_reminders.popup
+        assert popup is not None and popup.isVisible(), "no goal reminder"
+        self.compose_panels([popup], "goal_reminder")
+
+        due = (self.clock.now() + timedelta(minutes=1)).strftime("%H:%M")
+        ctx.repo.add_task("Send the agenda for the offsite to everyone", 15, None, plan_date=ctx.today(), person="Leo", at=due)
+        ctx.repo.add_task("Back up the laptop", 20, None, plan_date=ctx.today(), at=due, fear="I lose a week of work again")
+        ctx.goal_reminders.check()
+        self.clock.advance(90)
+        ctx.goal_reminders.check()
+        self.pump(8)
+        self.compose_panels([popup], "goal_reminders")
+        ctx.goal_reminders.reset()
+        self.pump(4)
 
     def _freeze_countdown(self, countdown: Any, bar: Any, fraction: float = 0.8) -> None:
         """Wall-clock countdown bars (reason step, away panel): stop them at a fixed point."""
@@ -830,7 +908,7 @@ class Shooter:
             self.grab_window(f"onboarding_{step + 1}")
         sheet.finish()
         self.pump(10)
-        for key, name in (("focus", "focus_empty"), ("habits", "habits_empty"), ("insights", "insights_empty")):
+        for key, name in (("focus", "focus_empty"), ("plan", "plan_empty"), ("habits", "habits_empty"), ("insights", "insights_empty")):
             self.show_page(key)
             self.grab_window(name)
 

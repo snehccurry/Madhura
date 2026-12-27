@@ -55,9 +55,11 @@ MODULES: tuple[str, ...] = (
     "madhura.context",
     "madhura.core",
     "madhura.core.analytics",
+    "madhura.core.chain",
     "madhura.core.checkins",
     "madhura.core.clock",
     "madhura.core.days",
+    "madhura.core.goal_text",
     "madhura.core.habits",
     "madhura.core.models",
     "madhura.core.nudges",
@@ -85,6 +87,8 @@ MODULES: tuple[str, ...] = (
     "madhura.services.checkin_service",
     "madhura.services.connector",
     "madhura.services.engine",
+    "madhura.services.goal_reminders",
+    "madhura.services.next_goal",
     "madhura.services.habit_reminders",
     "madhura.services.notifier",
     "madhura.services.nudge_service",
@@ -101,6 +105,7 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.overlays._panel_kit",
     "madhura.ui.overlays.away_panel",
     "madhura.ui.overlays.checkin_popup",
+    "madhura.ui.overlays.goal_reminder_popup",
     "madhura.ui.overlays.habit_reminder_popup",
     "madhura.ui.overlays.nudge_popup",
     "madhura.ui.overlays.onboarding",
@@ -111,15 +116,18 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.pages",
     "madhura.ui.pages._habit_kit",
     "madhura.ui.pages._insights_kit",
+    "madhura.ui.pages._plan_kit",
     "madhura.ui.pages._settings_kit",
     "madhura.ui.pages.focus",
     "madhura.ui.pages.focus._idle_helpers",
     "madhura.ui.pages.focus.active_view",
     "madhura.ui.pages.focus.idle_view",
     "madhura.ui.pages.focus_page",
+    "madhura.ui.pages.goal_editor",
     "madhura.ui.pages.habit_editor",
     "madhura.ui.pages.habits_page",
     "madhura.ui.pages.insights_page",
+    "madhura.ui.pages.plan_page",
     "madhura.ui.pages.settings_page",
     "madhura.ui.shortcuts_sheet",
     "madhura.ui.sidebar",
@@ -139,6 +147,8 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.widgets.labels",
     "madhura.ui.widgets.list_row",
     "madhura.ui.widgets.menu",
+    "madhura.ui.widgets.month_picker",
+    "madhura.ui.widgets.person",
     "madhura.ui.widgets.page",
     "madhura.ui.widgets.popover",
     "madhura.ui.widgets.popup",
@@ -156,7 +166,7 @@ MODULES: tuple[str, ...] = (
 ASSETS: tuple[str, ...] = ("icon.png", "icon.ico", "sounds/chime.wav")
 
 #: The feature services ``app.start_services`` puts on the context.
-_SERVICES = ("pill", "checkins", "rest", "nudges", "away", "habit_reminders")
+_SERVICES = ("pill", "checkins", "rest", "nudges", "away", "habit_reminders", "goal_reminders")
 
 
 class _Report:

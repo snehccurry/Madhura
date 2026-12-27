@@ -245,6 +245,7 @@ def create_context(
     ctx.flags["restored_backup"] = restored
     ctx.flags["first_run"] = first_run
     repo.today_fn = ctx.today
+    repo.day_start_fn = ctx.day_start_hour
     notifier.set_tray_getter(lambda: ctx.tray)
 
     def on_setting(key: str) -> None:
@@ -321,6 +322,12 @@ def _habit_reminders(ctx: AppContext) -> object:
     return HabitReminderService(ctx)
 
 
+def _goal_reminders(ctx: AppContext) -> object:
+    from madhura.services.goal_reminders import GoalReminderService
+
+    return GoalReminderService(ctx)
+
+
 def start_services(ctx: AppContext) -> None:
     """Create the feature services, connect app-level signals, then ``engine.restore()`` (last)."""
     _construct(ctx, "pill", _pill)
@@ -329,6 +336,7 @@ def start_services(ctx: AppContext) -> None:
     _construct(ctx, "nudges", _nudges)
     _construct(ctx, "away", _away)
     _construct(ctx, "habit_reminders", _habit_reminders)
+    _construct(ctx, "goal_reminders", _goal_reminders)
 
     events = ctx.events
     engine = ctx.engine

@@ -1,8 +1,8 @@
 # Madhura architecture
 
 A developer's guide to how Madhura 2.0 is put together: the layers, the focus engine and its
-honest-time rules, the data model, who reacts to which signal, the logical day, the design
-system, floating panels, tests and packaging. For using the app, see the [README](../README.md).
+honest-time rules, the data model, who reacts to which signal, the logical day, the chain of goals, the
+design system, floating panels, tests and packaging. For using the app, see the [README](../README.md).
 
 Madhura is a single-process PySide6 (Qt Widgets) desktop app for Python ≥ 3.10. Its only runtime
 dependency is `PySide6-Essentials`. Windows comes first, and Linux and macOS work too.
@@ -35,7 +35,7 @@ flowchart TB
     ctx["context.py<br/>AppContext · AppEvents"]
     subgraph ui ["ui/"]
         shell["shell<br/>window · sidebar · tray"]
-        pages["pages/<br/>Focus · Habits · Insights · Settings"]
+        pages["pages/<br/>Focus · Plan · Habits · Insights · Settings"]
         overlays["overlays/<br/>pill · panels · sheets"]
         kit["UI kit<br/>theme · icons · widgets/"]
     end
@@ -63,13 +63,13 @@ Paths are relative to `madhura/`.
 
 | Layer | Package | What lives there | May depend on |
 | --- | --- | --- | --- |
-| Pure logic | `core/` | `Clock`/`FakeClock`, logical-day math, dataclass models, `CheckInPlanner`, work-hours check, goal and habit streaks, habit scheduling, analytics aggregations, formatting | the standard library only (no Qt) |
+| Pure logic | `core/` | `Clock`/`FakeClock`, logical-day math, dataclass models, `CheckInPlanner`, work-hours check, goal and habit streaks, habit scheduling, the order of a day's goals and reading a goal typed in one line, analytics aggregations, formatting | the standard library only (no Qt) |
 | Data | `data/` | `Repository` (all SQL), `db.py` (connect, migrate, recover), `SettingsStore` (settings.json), backups, CSV/JSON export, 1.x habit import | `core`, `paths`; `QObject` for `SettingsStore` signals |
-| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, rest log and budget, away detection, habit reminders, attention, sound, notifications, single instance, connector) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
+| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, rest log and budget, away detection, habit and goal reminders, attention, sound, notifications, single instance, connector) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
 | Platform | `platform/` | Windows/macOS/Linux integration: input idle time (Win32, CoreGraphics, X11 XScreenSaver), presentation/full-screen state, launch at login (Run key, LaunchAgent, XDG autostart), Win32 window helpers (topmost, flash, caption colors, AppUserModelID) | standard library (`ctypes`, `winreg`, `plistlib`) |
 | UI kit | `ui/theme.py`, `fonts.py`, `icons.py`, `animations.py`, `dialogs.py`, `ui/widgets/` | the design system and every reusable widget (buttons, chips, inputs, cards, list rows, banners, sheets, floating panels, popovers, toasts, charts) | PySide6 only (charts and the weekly recap card also use `core`) |
 | Shell | `ui/main_window.py`, `sidebar.py`, `tray.py`, `shortcuts_sheet.py` | the window controller, navigation, tray, global shortcuts | everything above |
-| Pages & overlays | `ui/pages/`, `ui/overlays/` | the four pages and every panel and sheet | `ctx`, the UI kit |
+| Pages & overlays | `ui/pages/`, `ui/overlays/` | the five pages and every panel and sheet | `ctx`, the UI kit |
 
 `app.py` is the only place that knows how everything is wired. Pages are imported lazily by
 `MainWindow`. A page that fails to construct becomes a "This page couldn't load" empty state
@@ -81,8 +81,9 @@ try/except, so one broken service only leaves its `ctx` attribute `None`.
 `AppContext` (in `context.py`) is a dataclass passed to every page, overlay and feature service.
 It holds `app`, `clock`, `repo`, `settings` (SettingsStore), `theme` (ThemeManager), `engine`,
 `sound`, `notifier`, `events`, `attention`, `data_dir` and `tray_available`. The shell and the
-services fill in `window`, `tray`, `checkins`, `nudges`, `rest`, `habit_reminders`, `pill`, `away`
-and `day_watcher`. Helpers: `ctx.today()` (the logical date), `ctx.day_bounds(d)`, `ctx.use_24h()`.
+services fill in `window`, `tray`, `checkins`, `nudges`, `rest`, `habit_reminders`,
+`goal_reminders`, `pill`, `away` and `day_watcher`. Helpers: `ctx.today()` (the logical date),
+`ctx.day_bounds(d)`, `ctx.use_24h()`.
 
 `AppEvents` carries the app-wide signals:
 
@@ -91,7 +92,7 @@ and `day_watcher`. Helpers: `ctx.today()` (the logical date), `ctx.day_bounds(d)
 | `data_changed(str)` | something was written: `"sessions"`, `"checkins"`, `"tasks"`, `"habits"`, `"captures"`, `"settings"` or `"all"` |
 | `day_changed()` | the logical day rolled over (checked every 60 s, after `away_detected` and when *day starts at* changes) |
 | `main_visibility_changed(bool)` | the main window became visible-and-not-minimized, or stopped being so |
-| `navigate(str)` | show a page (`focus`, `habits`, `insights`, `settings`) |
+| `navigate(str)` | show a page (`focus`, `plan`, `habits`, `insights`, `settings`) |
 | `toast(str, str)` | show a simple toast (text, kind) |
 
 `WindowController` is the protocol the main window implements: `show_main(page, activate)`,
@@ -116,7 +117,7 @@ when visible (`on_shown()` refreshes a dirty page), so a hidden page costs nothi
    (migrate or recover), build the `ThemeManager`, engine, sound, notifier and attention monitor,
    and take the daily backup.
 6. `create_main_window()`, the tray (when available), then `start_services()`: pill, check-ins,
-   rest, nudges, away, habit reminders, the `DayWatcher`, and finally **`engine.restore()`** once
+   rest, nudges, away, habit and goal reminders, the `DayWatcher`, and finally **`engine.restore()`** once
    everything is connected.
 7. Show the window, or stay in the tray for `--autostart`/`--minimized`/*start minimized* (minimized
    instead when there is no tray). `after_show()` then shows recovery notices, the onboarding
@@ -124,8 +125,9 @@ when visible (`on_shown()` refreshes a dirty page), so a hidden page costs nothi
 
 On quit (`aboutToQuit`, also `commitDataRequest`): flush settings, `engine.checkpoint()`, commit
 pending undo-deletes, hide the tray, `PRAGMA wal_checkpoint(TRUNCATE)` and close the database.
-Closing the window only hides it to the tray (`close_to_tray`). `quit_app()` pauses a running
-focus session before quitting, so no time is credited while the app is closed.
+Closing the window only hides it to the tray (`close_to_tray`). `quit_app()` leaves a running
+focus session as it is (`restore()` carries it on without the time in between) and pauses it only with
+`auto_pause` on.
 
 ## The focus engine
 
@@ -170,8 +172,9 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   remaining time, plus 20 ms (at most 1 s). Each fire calls `poll()`. While PAUSED it only wakes for
   the heartbeat.
 - **Never pause unasked:** `auto_pause` is off by default. Then a sleep, restore or away gap never
-  changes the state: the gap isn't credited, a new segment starts now and `gap_skipped(gap)` is
-  emitted; missed check-ins are only recorded. The pausing described in the next points happens
+  changes the state: a sleep or restore gap isn't credited, a new segment starts now and
+  `gap_skipped(gap)` is emitted; missed check-ins are only recorded. Time away counts unless the user
+  removes it in the AwayPanel. The pausing described in the next points happens
   only with `auto_pause` on (Settings → Check-ins → *Pause when I seem away*).
 - **Sleep / suspend / freeze:** if `poll()` sees a gap of more than **90 s** while FOCUS, the segment
   is closed at the last poll, so only time up to there is credited. The engine goes to PAUSED and
@@ -183,7 +186,8 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   returning when the user went idle. A session that reaches its end while the user is away pauses
   where they left instead of completing, and a sleep gap closes the segment at the start of the
   idle stretch. After 5+ idle minutes the AwayPanel offers to remove that time
-  (`discard_focused`).
+  (`discard_focused`). Sleep inside such a stretch is left out by the engine already, so only the time
+  awake is offered; `AwayService` lets the engine poll first when waking reaches it earlier.
 - **Missed check-ins:** two misses in a row call `engine.pause(at=<time of the first miss>)`, a
   retroactive pause clamped to the segment start (or to the start of the idle stretch, when
   `AwayService` saw one begin earlier).
@@ -198,6 +202,7 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   - FOCUS whose focused-at-death already covers the plan → completed with `restored=True` (a toast, no sheet).
   - FOCUS with a gap ≤ **120 s** → resumes, and the gap counts (a quick restart).
   - FOCUS with a longer gap → PAUSED at `last_alive` with `away_detected(gap)`.
+  - After a restored backup (`carry_on=False`) a FOCUS session always waits PAUSED: it can be days old.
   - PAUSED stays paused.
   - A break resumes if it hasn't ended, otherwise IDLE silently.
   - An invalid snapshot or a missing row is discarded. Any other leftover `active` rows are
@@ -239,7 +244,7 @@ use `repo.transaction()` (`BEGIN IMMEDIATE`; nested calls become savepoints). **
 | --- | --- | --- |
 | `sessions` | `task`, `project`, `planned_task_id`, `started_at`, `ended_at`, `planned_seconds`, `focused_seconds`, `paused_seconds`, `outcome`, `note` | outcome `active` · `completed` · `ended_early` · `abandoned` |
 | `checkins` | `session_id` → sessions (cascade), `at`, `response`, `reason` | response `focused` · `drifted` · `missed`; reason is the chip label |
-| `tasks` | `title`, `project`, `minutes`, `plan_date`, `position`, `done`, `created_at`, `completed_at`, `fear`, `person`, `at` ("HH:MM") | goals, per logical date |
+| `tasks` | `title`, `project`, `minutes`, `plan_date`, `position`, `done`, `person`, `at`, `fear`, `created_at`, `completed_at` | the goals: today's are Up next, all of them are the Plan page; `at` is `HH:MM` or empty, `fear` is the user's own "What if I don't?" |
 | `habits` | `name`, `emoji`, `cue`, `time`, `days` (Mon = bit 0 … Sun = bit 6), `reminder`, `urgent`, `focus_minutes`, `project`, `position`, `archived`, `created_at` | `focus_minutes` set = auto-complete habit |
 | `habit_logs` | `habit_id` → habits (cascade), `date`, `status`, `at` | `done` · `skipped`; unique per habit and date |
 | `captures` | `session_id` → sessions (set null), `text`, `at`, `done` | the parking lot |
@@ -252,6 +257,7 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `kv` keys: `rest_log` (rests and breaks per logical date, with the time taken), `rest_streak`,
 `engine_snapshot`, `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
+`goal_reminder_later` (goals put off with "10 min later", with how often),
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
 `insights_range`, `tray_hint_shown`, `recovered_from`.
 
@@ -260,7 +266,7 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 in *Recent sessions*, with a badge. `active` rows are never shown.
 
 **Schema changes and safety:** `PRAGMA user_version` drives migrations (`data/db.py`,
-`SCHEMA_VERSION = 1`). Before migrating an existing file it is copied to
+`SCHEMA_VERSION = 2`). Before migrating an existing file it is copied to
 `madhura.db.bak-v<old>` (the last 2 are kept). A file that fails to open or fails `quick_check`
 is renamed `madhura.corrupt-<timestamp>.db`, a fresh database is created, and kv
 `recovered_from` triggers a one-time notice. A locked or unreachable database is *not* treated
@@ -303,7 +309,8 @@ prefix are `FocusEngine` signals:
 | nudge due | `NudgeService` | `NudgePopup` (gentle), `show_main(activate=False)` + the Focus page banner (firm), or `StrictNudgeOverlay` (strict); sound only if `sound_nudge` |
 | `break_started`, `break_finished` | `RestService` | log rests and breaks in kv `rest_log`; strict mode's rest budget reads it |
 | habit due | `HabitReminderService` | `HabitReminderPopup`; `data_changed("habits")`, sound `habit` |
-| tasks / captures written | whoever writes (Focus page, summary sheet, wrap-up) | `data_changed("tasks")` / `("captures")` |
+| a goal's time | `GoalReminderService` | `GoalReminderPopup`; `data_changed("tasks")`, sound `habit` |
+| tasks / captures written | whoever writes (Focus page, Plan page, summary sheet, wrap-up) | `data_changed("tasks")` / `("captures")` |
 | import / reset | Settings page | backup first, then `data_changed("all")` |
 | settings key changed | `app.py` | applies theme/accent/motion and emits `data_changed("settings")` |
 | `main_visibility_changed` | `MainWindow` emits it | the pill's visibility rule, the pending summary sheet |
@@ -312,20 +319,21 @@ prefix are `FocusEngine` signals:
 `quiet_until`), the OS state (Windows `SHQueryUserNotificationState`: presentation or
 full-screen → `busy`, locked → `away`) and input idle into one state, with precedence
 `quiet > away > busy > available`. It polls every 15 s (every 2 s while busy). Check-ins, nudges,
-habit reminders, sound and the pill all consult it. `holds_nudges(state, keep_when_away)` is
-the shared rule for check-ins, nudges and habit reminders: quiet always holds them, busy and
+habit and goal reminders, sound and the pill all consult it. `holds_nudges(state, keep_when_away)` is
+the shared rule for check-ins, nudges, habit and goal reminders: quiet always holds them, busy and
 away only when the user turned *Keep nudging when I'm away* (`nudge_when_away`) off.
 
 ## Strict mode
 
-`nudge_mode == "strict"` is one setting read by four services, each owning its own part:
+`nudge_mode == "strict"` is one setting read by five services, each owning its own part:
 
 | Service | Strict behavior |
 | --- | --- |
 | `NudgeService` | delivers `StrictNudgeOverlay` (a `Tool` + `WindowStaysOnTopHint` window covering the target screen, re-raised every 3 s, ignoring <kbd>Esc</kbd> and close) instead of a panel; idle grace ≤ 60 s, paused nudge after 5 min; `snooze()` refused and old snoozes ignored; `done_for_today()` refused in work hours until the daily goal is met; waits for 2 s of input idle, and for 60 s while the main window is active |
 | `RestService` | `rest_budget_minutes` per logical day (breaks included), `rest_max_minutes` per rest, at most 2 rests without a focus block (`core/rest.py` holds the pure rules); `start_rest()` refuses what doesn't fit |
-| `CheckInService` | interval `min(setting, 5 min)`, adaptive spacing off, ±40 % jitter per interval (`CheckInPlanner.configure(jitter=…)`), one miss pauses retroactively |
+| `CheckInService` | interval `min(setting, 5 min)`, adaptive spacing off, ±40 % jitter per interval (`CheckInPlanner.configure(jitter=…)`), with `auto_pause` on one miss pauses retroactively |
 | `HabitReminderService` | no snooze (button hidden, `snooze()` refused, old snoozes ignored), no close button, no lateness cap, the chime repeats every 5 min while unanswered |
+| `GoalReminderService` | the same, with *Tomorrow* in place of *10 min later*: it moves the goal to the next day on purpose |
 
 The Settings page asks to type *leave strict* before switching away from strict mode inside work
 hours. Everything else (work hours, attention, quiet mode) gates strict mode exactly like the
@@ -382,6 +390,51 @@ Weekday masks use Mon = bit 0 … Sun = bit 6 (`127` every day, `31` Mon–Fri).
 (`core.nudges.in_work_hours`): start = end means all day, and start > end wraps past midnight,
 with the day mask applying to the start day.
 
+## Goals: the chain, the Plan page and reminders
+
+A goal is a `tasks` row (`PlannedTask`). *Up next* on the Focus page is today's list, and the Plan page
+(`ui/pages/plan_page.py`) shows every day as one chain, so both always agree.
+
+**The order of a day** (`core/chain.py`) is one rule:
+
+- goals **with a time** are always in time order, counted from the hour the day starts (with a day that
+  starts at 04:00, 01:00 comes after 23:00);
+- goals **without a time** stay exactly where the user put them.
+
+A goal with a time that is dropped, inserted or moved somewhere else takes the nearest place that keeps
+the times in order. At the end of a day it goes right before the first goal with a later time.
+The repository applies the rule: `tasks_for_date()` and `tasks_between()` return goals in chain order,
+and `place_task()` puts one at an allowed place, so every caller gets the same order. <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> on the Plan page goes to the next place the rule
+allows, and from the edge of a day on to the previous or next day (never to a day before today).
+
+**The page.** `ChainView` is one tab stop that lays out `ChainRow`s (`ui/pages/_plan_kit.py`): days,
+goals, links with a "+", quiet days, loose links. Each row paints its own part of the line, filled when
+the goal behind it is done, and rows are updated in place, so the selection survives a refresh. The
+chain starts at today and grows by a week at a time. Unfinished goals from earlier days hang above it
+as loose links until they are pulled into today, finished or deleted. Deleting and moving write at once,
+and *Undo* in the toast puts the goal back in its old place.
+
+**Typing a goal.** `core/goal_text.py` reads `Call @Riya 15:00 30m #Home` and takes only what can't mean
+anything else: a time, a length, `@name` / "with Name" (or a name already on another goal) and
+`#project`. What it understood is shown as removable tags before anything is saved. *Details* opens the
+sheet (`ui/pages/goal_editor.py`) with the same values. The "What if I don't?" field is never filled in
+or suggested: only the user writes it.
+
+**What is next.** `services/next_goal.py` picks one goal for every place that offers it (the summary
+sheet and panel, the break view, nudges): the goal after the one last completed today, otherwise the
+first unfinished one.
+
+**Reminders** (`services/goal_reminders.py`, on when `goal_reminders` is) follow the habit reminders:
+
+- due at the goal's time, or `goal_reminder_lead` minutes before (0, 5, 10 or 15);
+- held during a focus session, except for a goal with a person, because someone is waiting; quiet mode
+  holds all of them;
+- a reminder never pauses, stops or replaces a session: *Start* is only there while none is running;
+- *10 min later* and closing the panel both put the goal off for 10 minutes, at most three times for one
+  planned time;
+- not reminded: a goal first noticed more than two hours late, one planned or changed after its own
+  time, and one that a session is, or was, working on at its time.
+
 ## Design system and theming
 
 - **`ui/theme.py`:** `Palette` is a frozen dataclass of color tokens (`bg`, `sidebar`, `surface`,
@@ -420,8 +473,8 @@ Madhura has four kinds of surfaces, each with its own rules:
 | Surface | Where | Rules |
 | --- | --- | --- |
 | **Sheet** (`widgets/sheet.py`) | inside the main window, over a dimmed backdrop | one at a time with a FIFO queue; traps Tab; <kbd>Esc</kbd> closes (unless not dismissible, like onboarding); <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the primary button; page shortcuts are disabled while open |
-| **Floating panel** (`widgets/popup.py`) | its own top-level window at the screen's bottom-right | check-in, nudge, away, habit reminder, completion panel and the pill |
-| **Popover** (`widgets/popover.py`) | a small card anchored to a widget in the window | custom duration, emoji picker, … |
+| **Floating panel** (`widgets/popup.py`) | its own top-level window at the screen's bottom-right | check-in, nudge, away, habit and goal reminders, completion panel and the pill |
+| **Popover** (`widgets/popover.py`) | a small card anchored to a widget in the window | custom duration, emoji picker, month calendar, … |
 | **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; deletes commit when the toast expires |
 
 `FloatingPanel` rules (the "never steal focus" promise):
@@ -437,7 +490,7 @@ Madhura has four kinds of surfaces, each with its own rules:
 
 `PopupStack` (a singleton) places them:
 
-- **Priorities**, bottom to top: completion 0 · check-in 1 · away 2 · habit 3 · nudge 4.
+- **Priorities**, bottom to top: completion 0 · check-in 1 · away 2 · habit and goal 3 · nudge 4.
 - At most **3 visible**; extras queue. A **nudge never shows alongside another panel**.
 - **Target screen**: the pill's screen if it is visible, otherwise the screen under the cursor,
   otherwise the primary screen.

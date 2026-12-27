@@ -12,15 +12,22 @@ Plan your day by talking to Claude or Codex, see why it matters in every reminde
 
 - **Claude and Codex can plan your day** (Settings → Connections). Connect the Claude app, Claude Code or Codex with one button, then just talk: *"Plan my day"*, *"Move the report to Friday"*, *"I took my meds"*. Every change happens in the open Madhura window and is announced. Off until you connect, and one switch turns it off again.
 - **"What if I don't?"** Write what happens if you skip a habit, a goal or a block, in your own words. Madhura shows it with every reminder: habit reminders, check-ins, planning nudges, strict mode and the running session. Nobody but you writes these.
-- **Goals can have a person and a time.**
+- **Plan: your goals day by day, linked like a chain** (<kbd>Ctrl</kbd>+<kbd>2</kbd>). Add a goal in one line (*"Call @Riya 15:00 30m"*), give it a person, a time and a length, and drag it along the chain or to another day. Goals with a time stay in time order; the others stay where you put them.
+- **Reminders for planned goals** when their time comes, with your *What if I don't?* and one click to start (Settings → Accountability).
 
 ### Changed
 
 - **Madhura never pauses a session by itself.** Missed check-ins, being away and sleep no longer pause it; time the computer was asleep still isn't counted. The old behavior is Settings → Check-ins → *Pause when I seem away* (off).
+- **Quitting doesn't pause it either.** The session carries on at the next start, without the time in between.
+- *Export everything* includes your preferences.
+- **Shortcuts moved by one** to make room for Plan: Habits is now <kbd>Ctrl</kbd>+<kbd>3</kbd>, Insights <kbd>Ctrl</kbd>+<kbd>4</kbd> and Settings <kbd>Ctrl</kbd>+<kbd>5</kbd> (<kbd>Ctrl</kbd>+<kbd>,</kbd> still works).
+- The next goal in the chain is offered by name after a session, on a break and in nudges.
 
 ### Fixed
 
 - Quitting while another program was connected to Madhura could log an error.
+- Restoring a backup made during a session started that old session running again. It now waits paused.
+- The plan card kept a goal's old length and project after they were changed on its row.
 
 ## [2.2.1] — 2026-12-15
 

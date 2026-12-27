@@ -404,7 +404,7 @@ class SidebarStatus(KeyboardFocusMixin, QAbstractButton):
 
 
 class Sidebar(QWidget):
-    """Wordmark + four nav items + status footer. ``navigate(key)`` fires on user selection."""
+    """Wordmark + five nav items + status footer. ``navigate(key)`` fires on user selection."""
 
     navigate = Signal(str)
 

@@ -2,7 +2,7 @@
 
 Responsibilities (spec §5.1, §5.2, §7.4, §8, §1.13):
 
-* four pages in a QStackedWidget (fade on switch, ``on_shown()`` after every switch / show),
+* five pages in a QStackedWidget (fade on switch, ``on_shown()`` after every switch / show),
   each built on first use (only the Focus page at startup), ``events.navigate`` handling,
   sidebar collapse below 1000 px;
 * in-window sheets (FIFO via :class:`SheetHost`) and toasts (:class:`ToastHost`);
@@ -58,6 +58,12 @@ def _focus_page(ctx: AppContext) -> QWidget:
     return FocusPage(ctx)
 
 
+def _plan_page(ctx: AppContext) -> QWidget:
+    from madhura.ui.pages.plan_page import PlanPage
+
+    return PlanPage(ctx)
+
+
 def _habits_page(ctx: AppContext) -> QWidget:
     from madhura.ui.pages.habits_page import HabitsPage
 
@@ -79,6 +85,7 @@ def _settings_page(ctx: AppContext) -> QWidget:
 #: Page key → page factory.
 _PAGE_FACTORIES: dict[str, Callable[[AppContext], QWidget]] = {
     "focus": _focus_page,
+    "plan": _plan_page,
     "habits": _habits_page,
     "insights": _insights_page,
     "settings": _settings_page,
@@ -419,6 +426,9 @@ class MainWindow(QMainWindow):
         page = self.pages.get(self._current)
         if self._current == "habits" and callable(getattr(page, "new_habit", None)):
             page.new_habit()  # type: ignore[union-attr]
+            return
+        if self._current == "plan" and callable(getattr(page, "new_goal", None)):
+            page.new_goal()  # type: ignore[union-attr]
             return
         self.show_page("focus")
         self.focus_task_input()

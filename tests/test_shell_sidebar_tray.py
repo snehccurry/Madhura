@@ -28,8 +28,8 @@ def _seed_session(ctx: AppContext, minutes: int, start: datetime) -> None:
 def test_sidebar_structure_and_accessibility(shell: AppContext) -> None:  # noqa: F811
     sb = shell.window.sidebar  # type: ignore[union-attr]
     assert isinstance(sb, Sidebar)
-    assert list(sb.items) == ["focus", "habits", "insights", "settings"]
-    assert [i.label() for i in sb.items.values()] == ["Focus", "Habits", "Insights", "Settings"]
+    assert list(sb.items) == ["focus", "plan", "habits", "insights", "settings"]
+    assert [i.label() for i in sb.items.values()] == ["Focus", "Plan", "Habits", "Insights", "Settings"]
     for item in sb.items.values():
         assert item.accessibleName() == item.label()
         assert item.toolTip().startswith(item.label() + " · ")
@@ -59,10 +59,10 @@ def test_sidebar_keyboard_navigation(shell: AppContext) -> None:  # noqa: F811
     sb = win.sidebar
     sb.items["focus"].setFocus(Qt.FocusReason.TabFocusReason)
     QApplication.sendEvent(sb.items["focus"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
-    assert sb.items["habits"].hasFocus()
-    QApplication.sendEvent(sb.items["habits"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
-    assert win.current_page() == "habits"
-    QApplication.sendEvent(sb.items["habits"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
+    assert sb.items["plan"].hasFocus()
+    QApplication.sendEvent(sb.items["plan"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+    assert win.current_page() == "plan"
+    QApplication.sendEvent(sb.items["plan"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
     QApplication.sendEvent(sb.items["focus"], QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier))
     assert sb.items["settings"].hasFocus()  # wraps around
 
@@ -350,9 +350,10 @@ def test_shortcuts_sheet_lists_the_page_keys(shell: AppContext) -> None:  # noqa
     """The list keys of Up next / Habits / Insights are discoverable too, and the sheet still fits
     the default window without scrolling."""
     groups = dict(SHORTCUT_GROUPS)
-    assert {"General", "Focus session", "Up next", "Habits", "Insights"} <= set(groups)
+    assert {"General", "Focus session", "Up next", "Plan", "Habits", "Insights"} <= set(groups)
     up_next = {k for _t, k in groups["Up next"]}
     assert {"↑+↓", "Space", "Enter", "Alt+↑+↓", "F2", "Del"} <= up_next
+    assert {"↑+↓", "Space", "S", "Enter", "A", "Alt+↑+↓", "Del"} <= {k for _t, k in groups["Plan"]}
     habits = {k for _t, k in groups["Habits"]}
     assert {"↑+↓", "Space", "S", "E", "Del"} <= habits
     assert "Del" in {k for _t, k in groups["Insights"]}

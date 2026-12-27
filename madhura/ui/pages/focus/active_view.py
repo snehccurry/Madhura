@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
 
 from madhura.core.checkins import MIN_REMAINING_SECONDS
 from madhura.core.timefmt import fmt_clock, fmt_preset, fmt_time
+from madhura.services.next_goal import next_goal
 from madhura.ui import animations, dialogs, fonts, theme
 from madhura.ui.overlays.checkin_popup import confirmation_text
 from madhura.ui.shortcuts_sheet import display_keys
@@ -1408,12 +1409,7 @@ class ActiveView(QWidget):
 
     # -- next block (break view)
     def _first_up_next(self) -> PlannedTask | None:
-        try:
-            tasks = self._ctx.repo.tasks_for_date(self._ctx.today(), include_done=False)
-        except sqlite3.Error:
-            log.exception("Could not read Up next")
-            return None
-        return tasks[0] if tasks else None
+        return next_goal(self._ctx)
 
     def _prefill_next_block(self, force: bool) -> None:
         if self._next_edited and not force:

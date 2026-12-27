@@ -9,6 +9,7 @@ which the owning :class:`~madhura.services.habit_reminders.HabitReminderService`
 "snooze 15 min" for every row shown.
 
 The panel only *reports* what the user clicked (:attr:`actioned`); the service writes the data.
+:class:`~madhura.ui.overlays.goal_reminder_popup.GoalReminderPopup` is the same panel for goals.
 """
 
 from __future__ import annotations
@@ -58,6 +59,11 @@ class ReminderItem:
     #: "What if I don't?" in the user's own words (None = not written).
     fear: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def key(self) -> int:
+        """What the row stands for (reported by ``actioned``)."""
+        return self.habit_id
 
     @property
     def tone(self) -> str:
@@ -164,6 +170,10 @@ class _ReminderRow(QWidget):
         self.skip_button.clicked.connect(lambda: self.actioned.emit(self.item.habit_id, "skip"))
         self.set_item(item)
 
+    def matches(self, item: ReminderItem, compact: bool, strict: bool) -> bool:
+        """True when :meth:`set_item` is enough to show *item* here."""
+        return self.item.key == item.key and self.compact == compact and self.strict == strict
+
     def set_item(self, item: ReminderItem) -> None:
         """Refresh texts (lateness changes as time passes)."""
         self.item = item
@@ -208,24 +218,31 @@ class HabitReminderPopup(FloatingPanel):
     open_requested = Signal()
     close_clicked = Signal()
 
+    #: Kind of panel (its step in :data:`~madhura.ui.widgets.popup.PRIORITIES`) and its words.
+    KIND = "habit"
+    NAME = "Habit reminder"
+    OPEN_TEXT = "Open habits"
+    CLOSE_TIP = "Close · snooze 15 min"
+    CLOSE_NAME = "Close and snooze"
+
     def __init__(self, ctx: AppContext | None = None, *args: Any, **kwargs: Any) -> None:
-        super().__init__("habit")
-        self.priority = PRIORITIES["habit"]
+        super().__init__(self.KIND)
+        self.priority = PRIORITIES[self.KIND]
         self._ctx = ctx
-        self._items: list[ReminderItem] = []
+        self._items: list[Any] = []
         self._total = 0
-        self._rows: list[_ReminderRow] = []
+        self._rows: list[Any] = []
         self._confirming = False
-        self.setAccessibleName("Habit reminder")
+        self.setAccessibleName(self.NAME)
 
         page = QWidget()
         self.page = page
         v = _vbox(page, 0)
         header = _hbox(8)
-        self.caption = Micro(caption_for(1), page)
+        self.caption = Micro(self.caption_for(1), page)
         header.addWidget(self.caption, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addStretch(1)
-        self.close_button = IconButton("x", "Close · snooze 15 min", 24, page, glyph=14, accessible_name="Close and snooze")
+        self.close_button = IconButton("x", self.CLOSE_TIP, 24, page, glyph=14, accessible_name=self.CLOSE_NAME)
         self.close_button.clicked.connect(self._on_close_clicked)
         header.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignVCenter)
         v.addLayout(header)
@@ -237,7 +254,7 @@ class HabitReminderPopup(FloatingPanel):
         more = _hbox(6)
         self.more_row.setLayout(more)
         self.more_label = Label("", "caption", self.more_row)
-        self.open_link = LinkButton("Open habits", self.more_row, tone="accent", size_px=12)
+        self.open_link = LinkButton(self.OPEN_TEXT, self.more_row, tone="accent", size_px=12)
         self.open_link.clicked.connect(self.open_requested)
         more.addWidget(self.more_label)
         more.addWidget(self.open_link)
@@ -252,6 +269,15 @@ class HabitReminderPopup(FloatingPanel):
         self._confirm_timer.setSingleShot(True)
         self._confirm_timer.timeout.connect(self._finish_confirmation)
 
+    # ------------------------------------------------------------------ what a kind of panel changes
+    def caption_for(self, total: int) -> str:
+        """The caption over *total* rows."""
+        return caption_for(total)
+
+    def make_row(self, item: Any, compact: bool) -> Any:
+        """The widget for one item (``actioned``, ``set_item()``, ``matches()``)."""
+        return _ReminderRow(item, compact, self.rows_box, strict=self.is_strict())
+
     # ------------------------------------------------------------------ content
     def is_strict(self) -> bool:
         """Strict mode: rows have no snooze and the panel has no close button."""
@@ -261,28 +287,28 @@ class HabitReminderPopup(FloatingPanel):
         except (AttributeError, KeyError):
             return False
 
-    def items(self) -> list[ReminderItem]:
+    def items(self) -> list[Any]:
         """Items currently listed (at most :data:`MAX_ROWS`)."""
         return list(self._items[:MAX_ROWS])
 
-    def rows(self) -> list[_ReminderRow]:
+    def rows(self) -> list[Any]:
         """The row widgets (tests)."""
         return list(self._rows)
 
     def total(self) -> int:
-        """All due habits, including those behind "+N more"."""
+        """Everything that is due, including what is behind "+N more"."""
         return self._total
 
     def caption_text(self) -> str:
         """The caption as given (before the Micro label upper-cases it)."""
-        return caption_for(self._total)
+        return self.caption_for(self._total)
 
     def is_confirming(self) -> bool:
         """True while the "✓ Done" confirmation is showing."""
         return self._confirming
 
-    def set_items(self, items: list[ReminderItem], total: int | None = None) -> None:
-        """Show *items* (first :data:`MAX_ROWS`); *total* counts all due habits (default len)."""
+    def set_items(self, items: list[Any], total: int | None = None) -> None:
+        """Show *items* (first :data:`MAX_ROWS`); *total* counts everything due (default len)."""
         self._items = list(items)
         self._total = max(len(self._items), int(total) if total is not None else len(self._items))
         if self._confirming and self._items:
@@ -292,15 +318,15 @@ class HabitReminderPopup(FloatingPanel):
         shown = self._items[:MAX_ROWS]
         compact = self._total > 1
         strict = self.is_strict()
-        same = [r.item.habit_id for r in self._rows] == [i.habit_id for i in shown] and all(
-            r.compact == compact and r.strict == strict for r in self._rows
+        same = len(self._rows) == len(shown) and all(
+            r.matches(i, compact, strict) for r, i in zip(self._rows, shown, strict=False)
         )
         if same:
             for row, item in zip(self._rows, shown, strict=False):
                 row.set_item(item)
         else:
             self._rebuild(shown, compact)
-        self.caption.setText(caption_for(self._total))
+        self.caption.setText(self.caption_for(self._total))
         extra = self._total - len(shown)
         self.more_label.setText(f"+{extra} more ·" if extra > 0 else "")
         self.more_row.setVisible(extra > 0)
@@ -309,7 +335,7 @@ class HabitReminderPopup(FloatingPanel):
         self.setAccessibleDescription(", ".join(r.accessibleName() for r in self._rows))
         self.disable_child_focus()
 
-    def _rebuild(self, shown: list[ReminderItem], compact: bool) -> None:
+    def _rebuild(self, shown: list[Any], compact: bool) -> None:
         while self.rows_layout.count():
             item = self.rows_layout.takeAt(0)
             w = item.widget() if item is not None else None
@@ -321,7 +347,7 @@ class HabitReminderPopup(FloatingPanel):
         for i, item in enumerate(shown):
             if i:
                 self.rows_layout.addWidget(_Divider(self.rows_box))
-            row = _ReminderRow(item, compact, self.rows_box, strict=self.is_strict())
+            row = self.make_row(item, compact)
             row.actioned.connect(self.actioned)
             self.rows_layout.addWidget(row)
             self._rows.append(row)
@@ -330,8 +356,8 @@ class HabitReminderPopup(FloatingPanel):
 
     # ------------------------------------------------------------------ presenting
     def present(self, priority: int | None = None) -> None:
-        """Push to the popup stack (habit priority)."""
-        super().present(PRIORITIES["habit"] if priority is None else priority)
+        """Push to the popup stack (priority of its kind)."""
+        super().present(PRIORITIES[self.KIND] if priority is None else priority)
 
     def show_confirmation(self, text: str, ms: int = CONFIRM_MS) -> None:
         """Replace the rows by "✓ *text*" and close after *ms*."""
@@ -342,7 +368,7 @@ class HabitReminderPopup(FloatingPanel):
         self.rows_box.hide()
         self.more_row.hide()
         self.close_button.hide()
-        self.caption.setText("Daily habit")
+        self.caption.setText(self.caption_for(1))
         self.confirm_box.text.setText(text)
         self.confirm_box.show()
         self._confirm_timer.start(max(0, int(ms)))

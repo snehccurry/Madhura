@@ -107,7 +107,8 @@ TOOLS: tuple[dict[str, Any], ...] = (
     _tool(
         "order_goals",
         "Put a day's goals in order",
-        "Set the order of a day's goals. Goals you leave out keep their order after the ones you list.",
+        "Set the order of a day's goals. Goals with a time always stay in time order; the others go where you put them."
+        " Goals you leave out keep their order after the ones you list.",
         {"date": _DATE, "ids": {"type": "array", "items": _ID, "minItems": 1, "maxItems": 200}},
         ("ids",),
         idempotent=True,

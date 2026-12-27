@@ -24,10 +24,11 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "General",
         (
             ("Focus", "Ctrl+1"),
-            ("Habits", "Ctrl+2"),
-            ("Insights", "Ctrl+3"),
+            ("Plan", "Ctrl+2"),
+            ("Habits", "Ctrl+3"),
+            ("Insights", "Ctrl+4"),
             ("Settings", "Ctrl+,"),
-            ("New task · new habit", "Ctrl+N"),
+            ("New task · goal · habit", "Ctrl+N"),
             ("Hide to mini timer", "Ctrl+H"),
             ("Undo (while its toast shows)", "Ctrl+Z"),
             ("Keyboard shortcuts", "?"),
@@ -58,6 +59,19 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
+        "Plan",
+        (
+            ("Select a goal or day", "↑+↓"),
+            ("Previous · next day", "PgUp+PgDn"),
+            ("Mark done", "Space"),
+            ("Start focus on it", "S"),
+            ("Edit", "Enter"),
+            ("Add a goal below", "A"),
+            ("Move up · down the chain", "Alt+↑+↓"),
+            ("Delete", "Del"),
+        ),
+    ),
+    (
         "Habits",
         (
             ("Select a habit", "↑+↓"),
@@ -75,7 +89,7 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 
 _ROW_HEIGHT = 30
 _GROUP_GAP = 16
-_COLUMNS = 2
+_COLUMNS = 3
 
 
 def _balanced_columns(groups: tuple[tuple[str, tuple[tuple[str, str], ...]], ...], count: int) -> list[list[int]]:
@@ -114,17 +128,17 @@ class _ShortcutRow(QWidget):
 
 
 class ShortcutsSheet(SheetContent):
-    """Shortcut rows with key caps, grouped (General · Focus session · Up next · Habits ·
-    Insights) in two balanced columns."""
+    """Shortcut rows with key caps, grouped (General · Focus session · Up next · Plan · Habits ·
+    Insights) in three balanced columns."""
 
-    sheet_width = 640
+    sheet_width = 840
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.set_title("Keyboard shortcuts")
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(40)
+        columns.setSpacing(32)
         self.rows: list[_ShortcutRow] = []
         for group_indexes in _balanced_columns(SHORTCUT_GROUPS, _COLUMNS):
             col = QVBoxLayout()

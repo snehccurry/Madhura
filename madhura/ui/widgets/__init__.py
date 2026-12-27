@@ -46,6 +46,7 @@ from madhura.ui.widgets.labels import (
 )
 from madhura.ui.widgets.list_row import ListRow
 from madhura.ui.widgets.menu import Menu, is_windows_11, round_window_corners
+from madhura.ui.widgets.month_picker import MonthPicker
 from madhura.ui.widgets.page import PageHeader, PageScroll
 from madhura.ui.widgets.popover import Popover
 from madhura.ui.widgets.popup import PRIORITIES, FloatingPanel, PopupStack, compute_layout, paint_shadow
@@ -87,6 +88,7 @@ __all__ = [
     "ListRow",
     "Menu",
     "Micro",
+    "MonthPicker",
     "PageHeader",
     "PageScroll",
     "Popover",

@@ -12,7 +12,8 @@ or from Python::
 
 The data is deterministic for a given ``seed`` and ``clock_now``: focus sessions over the last
 *weeks* weeks (varied projects, tasks, hours and outcomes; a gentle upward trend), check-ins with
-drift reasons, notes, Up next tasks (today, tomorrow and a couple carried over), parking-lot
+drift reasons, notes, goals (today, the days ahead and a couple carried over; the people on some
+of them are made up), parking-lot
 captures, habits with logs and a few day notes. Nothing is ever created after ``clock_now`` and no
 session is left 'active'.
 """
@@ -272,26 +273,28 @@ def _seed_checkins(repo: Any, rng: random.Random, sid: int, started: datetime, f
 
 
 def _seed_tasks(repo: Any, today: date, work_days: int) -> int:
-    n = 0
-    plan = (
-        ("Prepare slides for Thursday's sync", 45, "Northwind", False),
-        ("Refactor the onboarding flow and remove the legacy settings code", 90, "Madhura", False),
-        ("Read: Shape Up, chapter 3", 25, "Learning", True),
-        ("Reply to the reviewer comments", 25, "Thesis", False),
-    )
-    for title, minutes, project, done in plan:
-        tid = repo.add_task(title, minutes, project, plan_date=today)
+    """The chain of goals: today, what is left from two days ago and the days ahead."""
+    plan: list[tuple[date, str, int, str | None, str | None, str | None, bool]] = [
+        (today, "Read: Shape Up, chapter 3", 25, "Learning", None, None, True),
+        (today, "Prepare slides for Thursday's sync", 45, "Northwind", None, None, False),
+        (today, "Refactor the onboarding flow and remove the legacy settings code", 90, "Madhura", None, None, False),
+        (today, "Call about the demo", 30, "Northwind", "Daniel", "15:00", False),
+        (today, "Reply to the reviewer comments", 25, "Thesis", None, None, False),
+    ]
+    tomorrow = next_work_day(today, work_days)
+    plan += [
+        (tomorrow, "Go through the slides", 45, "Northwind", "Maya", "10:00", False),
+        (tomorrow, "Write the release announcement", 60, "Madhura", None, None, False),
+        (tomorrow + timedelta(days=2), "Lunch by the river", 60, None, "Priya", "12:30", False),
+        (tomorrow + timedelta(days=4), "Plan chapter 4", 50, "Thesis", "Maya", "14:00", False),
+        (today - timedelta(days=2), "Update the README screenshots", 25, "Madhura", None, None, False),
+        (today - timedelta(days=2), "Book the venue for the offsite", 15, None, "Leo", None, False),
+    ]
+    for day, title, minutes, project, person, at, done in plan:
+        tid = repo.add_task(title, minutes, project, plan_date=day, fear=FEARS.get(title), person=person, at=at)
         if done:
             repo.set_task_done(tid, True)
-        elif title in FEARS:
-            repo.update_task(tid, fear=FEARS[title])
-        n += 1
-    carried = (("Update the README screenshots", 25, "Madhura"), ("Book the venue for the offsite", 15, None))
-    for title, minutes, project in carried:
-        repo.add_task(title, minutes, project, plan_date=today - timedelta(days=2))
-        n += 1
-    repo.add_task("Write the release announcement", 60, "Madhura", plan_date=next_work_day(today, work_days))
-    return n + 1
+    return len(plan)
 
 
 def _seed_habits(repo: Any, rng: random.Random, first: date, today: date, now: datetime) -> tuple[int, int]:
