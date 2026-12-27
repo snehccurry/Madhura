@@ -66,6 +66,12 @@ EMOJI_FONTS: tuple[str, ...] = (
 SHOTS: tuple[str, ...] = (
     "focus_idle",
     "focus_idle_full",
+    "plan",
+    "plan_full",
+    "plan_typing",
+    "plan_person",
+    "plan_small",
+    "goal_editor",
     "habits",
     "habit_editor",
     "insights_7d",
@@ -102,6 +108,7 @@ SHOTS: tuple[str, ...] = (
     "onboarding_3",
     "onboarding_4",
     "focus_empty",
+    "plan_empty",
     "habits_empty",
     "insights_empty",
 )
@@ -555,6 +562,8 @@ class Shooter:
         idle = window.page("focus").idle_view
         self.grab_full(idle.column, "focus_idle_full")
 
+        self.plan_screens()
+
         self.show_page("habits")
         self.grab_window("habits")
         habits = window.page("habits")
@@ -610,6 +619,36 @@ class Shooter:
         self.pump(6)
         self.grab_window("wrap_up")
         sheet.close_sheet()
+        self.pump(8)
+
+    def plan_screens(self) -> None:
+        """The chain of goals: at rest, while typing, for one person, in the smallest window."""
+        window = self.window
+        self.show_page("plan")
+        plan = window.page("plan")
+        self.grab_window("plan")
+        self.grab_full(plan.column, "plan_full")
+        plan.open_line(self.ctx.today(), 3)
+        plan.line.field.line_edit.setText("Send Leo the agenda 13:30 15m")
+        self.pump(8)
+        self.grab_window("plan_typing")
+        plan.line.clear()
+        plan.close_line()
+        plan.set_person("Maya")
+        self.pump(6)
+        self.grab_window("plan_person")
+        plan.set_person(None)
+        plan.scroll_to_top()
+        window.resize(window.minimumSize())
+        self.pump(8)
+        self.grab_window("plan_small")
+        window.resize(*WINDOW_SIZE)
+        self.pump(8)
+        call = next(g for g in plan.goals_of(self.ctx.today()) if g.person)
+        editor = plan.edit_goal(call.id)
+        self.pump(8)
+        self.grab_window("goal_editor")
+        editor.close_sheet()
         self.pump(8)
 
     # ------------------------------------------------------------------ a focus session
@@ -815,7 +854,7 @@ class Shooter:
             self.grab_window(f"onboarding_{step + 1}")
         sheet.finish()
         self.pump(10)
-        for key, name in (("focus", "focus_empty"), ("habits", "habits_empty"), ("insights", "insights_empty")):
+        for key, name in (("focus", "focus_empty"), ("plan", "plan_empty"), ("habits", "habits_empty"), ("insights", "insights_empty")):
             self.show_page(key)
             self.grab_window(name)
 

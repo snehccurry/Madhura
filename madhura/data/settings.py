@@ -33,6 +33,7 @@ __all__ = [
     "CHECKIN_INTERVALS",
     "CHECKIN_TIMEOUTS",
     "CHECKIN_FAST_INTERVALS",
+    "GOAL_REMINDER_LEADS",
     "checkin_interval_seconds",
     "interval_label",
 ]
@@ -52,6 +53,7 @@ CHECKIN_INTERVALS = (5, 7, 10, 15, 20, 30)
 #: Short check-in intervals in seconds (0 = use ``checkin_interval_minutes``).
 CHECKIN_FAST_INTERVALS = (0, 30, 60, 120)
 CHECKIN_TIMEOUTS = (30, 60, 120)
+GOAL_REMINDER_LEADS = (0, 5, 10, 15)
 
 
 def checkin_interval_seconds(settings: Any) -> int:
@@ -97,6 +99,9 @@ class Settings:
     nudge_idle_minutes: int = 5
     #: "What if I don't?" for nudges about something without its own, in the user's words.
     nudge_fear: str = ""
+    #: Remind about goals planned for a time, and how many minutes before it.
+    goal_reminders: bool = True
+    goal_reminder_lead: int = 0
     work_days: int = 31
     work_start: str = "09:00"
     work_end: str = "18:00"
@@ -192,6 +197,8 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "nudge_mode": _choice(NUDGE_MODES),
     "nudge_idle_minutes": _int_range(1, 60),
     "nudge_fear": _short_text(FEAR_MAX),
+    "goal_reminders": _is_bool,
+    "goal_reminder_lead": _choice(GOAL_REMINDER_LEADS),
     "work_days": _int_range(0, 127),
     "work_start": _hhmm,
     "work_end": _hhmm,

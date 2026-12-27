@@ -49,8 +49,8 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-#: Main-window pages, in sidebar order (Ctrl+1..4).
-PAGE_KEYS: tuple[str, ...] = ("focus", "habits", "insights", "settings")
+#: Main-window pages, in sidebar order (Ctrl+1..5).
+PAGE_KEYS: tuple[str, ...] = ("focus", "plan", "habits", "insights", "settings")
 
 #: Values carried by :attr:`AppEvents.data_changed`.
 DATA_KINDS: tuple[str, ...] = ("sessions", "checkins", "tasks", "habits", "captures", "settings", "all")
@@ -61,7 +61,7 @@ class AppEvents(QObject):
 
     #: "sessions" | "checkins" | "tasks" | "habits" | "captures" | "settings" | "all"
     data_changed = Signal(str)
-    #: Page key ("focus", "habits", "insights", "settings") the main window should switch to.
+    #: Page key ("focus", "plan", "habits", "insights", "settings") the main window should switch to.
     navigate = Signal(str)
     #: True = main window visible and not minimized.
     main_visibility_changed = Signal(bool)

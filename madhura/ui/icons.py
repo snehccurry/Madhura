@@ -61,6 +61,11 @@ _ICONS: dict[str, str] = {
     "check": '<path d="M5.2 12.6l4.4 4.4 9.2-9.6"/>',
     "check_circle": '<circle cx="12" cy="12" r="8.8"/><path d="M8.3 12.3l2.6 2.6 5-5.2"/>',
     "circle": '<circle cx="12" cy="12" r="8.8"/>',
+    "chain": (
+        '<circle cx="7" cy="4.9" r="2.3"/><circle cx="7" cy="12" r="2.3"/><circle cx="7" cy="19.1" r="2.3"/>'
+        '<path d="M7 7.3v2.3"/><path d="M7 14.4v2.3"/><path d="M13 4.9h7"/><path d="M13 12h7"/><path d="M13 19.1h5"/>'
+    ),
+    "person": '<circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 19.8c.7-3.8 3.5-5.9 7.2-5.9s6.5 2.1 7.2 5.9"/>',
     "repeat": (
         '<path d="M16.8 3.6l3 3-3 3"/><path d="M4.2 11.4v-.9a3.9 3.9 0 0 1 3.9-3.9h11.5"/>'
         '<path d="M7.2 20.4l-3-3 3-3"/><path d="M19.8 12.6v.9a3.9 3.9 0 0 1-3.9 3.9H4.4"/>'
