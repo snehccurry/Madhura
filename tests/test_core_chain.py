@@ -214,6 +214,13 @@ def test_people_already_in_use_are_recognised() -> None:
         ("Dinner @Sam!", "Dinner", "Sam"),
         ("Dinner @O'Neil", "Dinner", "O'Neil"),
         ("Go to @Riya's", "Go to Riya's", "Riya"),
+        ("@Riya lunch 13:00", "lunch", "Riya"),
+        ("13:00 @riya sen lunch", "lunch", "Riya Sen"),
+        ("@Riya send the invoice", "send the invoice", "Riya"),
+        ("@Riya's birthday", "Riya's birthday", "Riya"),
+        ("@Riya, then Sam", "Riya, then Sam", "Riya"),
+        ("@Riya and Sam lunch", "Riya and Sam lunch", "Riya"),
+        ("@Riya & Sam lunch", "Riya & Sam lunch", "Riya"),
     ],
 )
 def test_a_name_inside_a_sentence_leaves_the_sentence_whole(text: str, title: str, person: str) -> None:

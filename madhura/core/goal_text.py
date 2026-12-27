@@ -5,7 +5,8 @@ Only things that can't mean anything else are understood; everything else stays 
 * a time: ``15:00``, ``3pm``, ``3:30 pm``, with or without "at"; ``15:00-15:45`` also gives the length;
 * a length: ``30m``, ``45 min``, ``1h``, ``1h 30m``, ``1.5 hours``, with or without "for";
 * a person: ``@Riya``, ``with Riya``, or the name of somebody already on another goal. A name at the
-  end leaves the title, one inside the sentence stays: "Gift for @Riya's birthday" is about Riya;
+  end or in front ("@Riya lunch") leaves the title, one inside the sentence stays: "Gift for @Riya's
+  birthday" is about Riya;
 * a project: ``#Thesis``.
 
 Two times or two lengths in one line are not guessed at: both stay in the title. The page shows what
@@ -45,6 +46,8 @@ _WITH = re.compile(r"(?<!\S)with\s+", re.IGNORECASE)
 _OF = re.compile(r"['’]s?$")
 #: What may follow a name that ends the line.
 _CLOSING = " .,;!"
+#: What follows a name in front that is not part of a sentence ("@Riya lunch", not "@Riya and Sam").
+_IN_FRONT = re.compile(r"\s+(?!(?:and|&)\s)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -123,8 +126,10 @@ def _take_person(text: str, people: Collection[str]) -> tuple[str, str | None]:
     for match in _AT_PERSON.finditer(text):
         words = text[match.start(1) :]
         name = _known(words, people) or _OF.sub("", match[1])
-        before = text[: match.start()]
-        return (before + words if words[len(name) :].strip(_CLOSING) else before), name
+        before, after = text[: match.start()], words[len(name) :]
+        if not after.strip(_CLOSING):
+            return before, name
+        return (after if not before.strip() and _IN_FRONT.match(after) else before + words), name
     for match in _WITH.finditer(text):
         rest = text[match.end() :]
         known = _known(rest, people)
