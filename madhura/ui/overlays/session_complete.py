@@ -562,7 +562,7 @@ class SessionCompleteSheet(SheetContent):
         if session is None:
             return ""
         text = minutes_summary(session)
-        if self._today_seconds is not None:
+        if self._today_seconds is not None and self._today_seconds >= 60:
             text += f", {self._today_seconds // 60} of them today"
         use_24h = self._ctx.use_24h()
         if session.started_at is not None:

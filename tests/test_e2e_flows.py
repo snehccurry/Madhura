@@ -1176,6 +1176,139 @@ def test_a_habit_ticked_by_hand_stays_when_the_session_is_abandoned(journey: Jou
     j.assert_clean()
 
 
+class _Input:
+    """When the keyboard or mouse was last used (Windows, macOS and X11 report how long ago)."""
+
+    def __init__(self, j: Journey, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._clock = j.clock
+        self.at = j.clock.time()
+        monkeypatch.setattr(j.ctx.attention, "input_idle_seconds", lambda: self._clock.time() - self.at)
+
+    def touch(self) -> None:
+        self.at = self._clock.time()
+
+    def work(self, j: Journey, minutes: int) -> None:
+        for _ in range(minutes):
+            self.touch()
+            j.advance(60, 30)
+        self.touch()
+
+
+def _back(j: Journey, hands: _Input) -> Any:
+    """The user comes back: Madhura asks about the time away."""
+    hands.touch()
+    j.advance(1, 1)
+    j.ctx.away.check()
+    j.process()
+    assert j.ctx.away.panel is not None
+    return j.ctx.away.panel
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+@pytest.mark.parametrize("overnight", [False, True])
+def test_time_that_is_removed_does_not_complete_a_habit(
+    journey: Journey, monkeypatch: pytest.MonkeyPatch, overnight: bool, ran_out: bool
+) -> None:
+    """10 minutes of work and 30 minutes away: *Read* wants 30 minutes, *Paper* 10, *Walk* was ticked."""
+    j = journey
+    _evening(j, 10, plan=60 if ran_out else 90)
+    ctx = j.ctx
+    reading = ctx.repo.add_habit("Read", focus_minutes=30)
+    paper = ctx.repo.add_habit("Paper", focus_minutes=10)
+    walk = ctx.repo.add_habit("Walk", focus_minutes=30)
+    ctx.habit_reminders.mark(walk, "done")
+    hands, day = _Input(j, monkeypatch), ctx.today()
+    j.advance(30 * 60, 30)
+    if overnight:
+        _sleep_until(j, 9)
+        assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {reading, paper, walk}
+    if ran_out:
+        j.advance(21 * 60, 30)
+    assert str(ctx.engine.state) == ("idle" if ran_out else "focus")
+    j.click(_back(j, hands).remove_button)
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == ({paper, walk} if overnight or ran_out else {walk})
+    if not ran_out:
+        ctx.engine.finish()
+        assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {paper, walk}
+    # The next session has nothing to do with it.
+    ctx.repo.set_habit_status(reading, day, "done")
+    ctx.engine.start("Else", 25)
+    j.advance(120, 30)
+    ctx.away.remove_time(ctx.engine.session_id, 60)
+    ctx.engine.finish()
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(day)} == {reading, paper, walk}
+    j.assert_clean()
+
+
+def _everything(ctx: AppContext) -> list[tuple[str, int, int]]:
+    """(start, focused seconds, planned minutes) of every session, oldest first."""
+    rows = ctx.repo.sessions_between(datetime(2026, 1, 1), datetime(2027, 1, 1), None)
+    return [(s.started_at.strftime("%d %H:%M"), s.focused_seconds, s.planned_seconds // 60) for s in rows]
+
+
+@pytest.mark.parametrize("sheet_open", [False, True])
+def test_nothing_is_left_of_today_when_all_of_this_morning_is_removed(
+    journey: Journey, monkeypatch: pytest.MonkeyPatch, sheet_open: bool
+) -> None:
+    j = journey
+    _evening(j, 10)
+    ctx, hands = j.ctx, _Input(j, monkeypatch)
+    ctx.repo.add_capture("Call Ana", ctx.engine.session_id)
+    j.advance(30 * 60, 30)
+    _sleep_until(j, 9)
+    if not sheet_open:
+        j.window.hide_main()
+    ctx.repo.add_capture("Buy milk", ctx.engine.session_id)
+    j.advance(40 * 60, 30)  # it runs out at 09:20 with nobody there
+    assert str(ctx.engine.state) == "idle" and _focused_minutes(ctx) == [20]
+    j.click(_back(j, hands).remove_button)
+    if not sheet_open:
+        j.window.show_main(activate=True)
+        j.wait_active()
+        assert j.sheet().title_text() == "Session complete"
+        assert j.sheet().summary_label.text() == "10 of 60 min · 18:00–09:20"
+    assert _everything(ctx) == [("14 18:00", pytest.approx(600, abs=5), 60)]
+    assert _focused_minutes(ctx, 1) == [10] and _focused_minutes(ctx) == []
+    # The sheet is about a session that is still there: what the user writes in it is kept.
+    session = j.sheet().session_id
+    assert {(c.text, c.session_id) for c in ctx.repo.open_captures()} == {("Call Ana", session), ("Buy milk", session)}
+    j.sheet().note.set_text("Too tired")
+    j.click(j.sheet().done_button)
+    assert ctx.repo.get_session(session).note == "Too tired"
+    j.window.quit_app()
+    ctx = j.restart()
+    assert ctx.engine.rows_of(session) == [session]
+    assert ctx.engine.whole_session(session) == ctx.repo.get_session(session)
+    j.assert_clean()
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+def test_nothing_is_left_of_yesterday_when_all_of_it_is_removed(
+    journey: Journey, monkeypatch: pytest.MonkeyPatch, ran_out: bool
+) -> None:
+    """The user locks in and leaves at once; the block is done the next morning."""
+    j = journey
+    _evening(j, 0)
+    ctx, hands = j.ctx, _Input(j, monkeypatch)
+    j.advance(30 * 60, 30)
+    _sleep_until(j, 9)
+    panel = _back(j, hands)
+    if ran_out:  # answered only after the block has ended
+        panel.countdown.set_hover(True)
+        hands.work(j, 30)
+    j.click(panel.remove_button)
+    if not ran_out:
+        hands.work(j, 20)
+        j.click(j.active.finish_button)
+        _settle_session(j)
+    minutes = 30 if ran_out else 20
+    assert _focused_minutes(ctx, 1) == [] and _focused_minutes(ctx) == [minutes]
+    assert [row[0] for row in _everything(ctx)] == ["15 09:00"] and _everything(ctx)[0][2] == 60
+    if not ran_out:
+        assert j.sheet().summary_label.text() == "20 of 60 min · 09:00–09:20"
+    j.assert_clean()
+
+
 def test_the_banner_adds_up_sleeps_on_both_sides_of_the_new_day(journey: Journey) -> None:
     j = journey
     _evening(j, 10, hour=23)

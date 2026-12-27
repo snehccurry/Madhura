@@ -17,7 +17,8 @@ log today, not snoozed, not satisfied by focus time).
 * **Auto-complete** — on ``session_finished`` (completed / ended early, also restored) and on
   ``day_changed``, habits with ``focus_minutes`` get 'done' for the day when that logical day's
   counted focus minutes (filtered by the habit's project, case-insensitive) reach the target. The same
-  for the day before when a session goes on over a night; abandoning that session takes it back.
+  for the day before when a session goes on over a night. Abandoning that session takes it back, and so
+  does removing time away, also after the session has ended, when the target isn't met any more.
 
 **Strict mode** (``nudge_mode == "strict"``) makes reminders stick: no snooze (the button is gone
 and :meth:`snooze` is refused, earlier snoozes are ignored), the panel can't be closed, the
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -51,8 +53,8 @@ __all__ = ["HabitReminderService", "SNOOZES_KEY", "CHECK_INTERVAL_MS", "HOLD_ATT
 log = logging.getLogger(__name__)
 
 SNOOZES_KEY = "habit_snoozes"
-#: kv: ``[[habit id, date, logged at], …]``, marked done by the evening of the session that still runs.
-EVENING_KEY = "habits_done_by_running_session"
+#: kv: ``[[habit id, date, logged at], …]``, marked done by the running session or the last one.
+BY_SESSION_KEY = "habits_done_by_running_session"
 CHECK_INTERVAL_MS = 30_000
 STARTUP_DELAY_MS = 1_500
 #: Attention states that can hold every reminder back (busy / away only with `nudge_when_away` off).
@@ -99,7 +101,7 @@ class HabitReminderService(QObject):
 
         engine = ctx.engine
         engine.state_changed.connect(self._on_engine_state)
-        engine.session_started.connect(lambda _sid: self._settle_evening(abandoned=False))
+        engine.session_started.connect(lambda _sid: self._forget_by_session())
         engine.session_finished.connect(self._on_session_finished)
         engine.session_split.connect(self._on_session_split)
         ctx.events.day_changed.connect(self._on_day_changed)
@@ -534,8 +536,9 @@ class HabitReminderService(QObject):
         ctx = self._ctx
         if ctx.repo.closed:
             return
-        self._settle_evening(abandoned=str(outcome) not in COUNTED_OUTCOMES)
         if str(outcome) not in COUNTED_OUTCOMES:
+            self._reopen_by_session(lambda _hid, _day: True)
+            self._forget_by_session()
             return
         today = ctx.today()
         days = {today}
@@ -546,7 +549,7 @@ class HabitReminderService(QObject):
         if session is not None:
             days.add(logical_date(session.started_at, ctx.day_start_hour()))
         for d in sorted(days):
-            self.auto_complete(d)
+            self._complete_by_session(d)
 
     def _on_session_split(self, session_id: int) -> None:
         """The session goes on on a new day: what it did the day before counts for that day's habits."""
@@ -557,36 +560,61 @@ class HabitReminderService(QObject):
             row = ctx.repo.get_session(int(session_id))
             if row is None:
                 return
-            day = logical_date(row.started_at, ctx.day_start_hour())
-            marked = self.auto_complete(day)
-            if marked:
-                logs = [lg for lg in ctx.repo.habit_logs_for_date(day) if lg.habit_id in marked]
-                new = [[lg.habit_id, to_date_str(day), to_iso(lg.at)] for lg in logs]
-                ctx.repo.kv_set(EVENING_KEY, (ctx.repo.kv_get(EVENING_KEY) or []) + new)
+            self._complete_by_session(logical_date(row.started_at, ctx.day_start_hour()))
         except sqlite3.Error:
             log.exception("Could not complete the habits of the day before")
 
-    def _settle_evening(self, *, abandoned: bool) -> None:
-        """The session that went on over a night has ended. Abandoned: its evening doesn't count, so the
-        habits only that marked done are open again (not the ones the user ticked)."""
-        ctx = self._ctx
-        if ctx.repo.closed:
+    def _complete_by_session(self, day: date) -> None:
+        """Auto-complete *day*'s habits and remember which ones, in case the time doesn't count after all."""
+        repo = self._ctx.repo
+        marked = self.auto_complete(day)
+        if not marked:
             return
         try:
-            evening = ctx.repo.kv_get(EVENING_KEY)
-            if not evening:
-                return
-            ctx.repo.kv_set(EVENING_KEY, None)
-            if not abandoned:
-                return
-            for hid, day, at in evening:
-                d = from_date_str(day)
-                if any(lg.habit_id == hid and to_iso(lg.at) == at for lg in ctx.repo.habit_logs_for_date(d)):
-                    ctx.repo.set_habit_status(hid, d, None)
+            logs = [lg for lg in repo.habit_logs_for_date(day) if lg.habit_id in marked]
+            new = [[lg.habit_id, to_date_str(day), to_iso(lg.at)] for lg in logs]
+            repo.kv_set(BY_SESSION_KEY, (repo.kv_get(BY_SESSION_KEY) or []) + new)
         except sqlite3.Error:
-            log.exception("Could not settle the habits of the day before")
+            log.exception("Could not remember the habits a session completed")
+
+    def time_removed(self) -> None:
+        """Time away was taken off the running session or the last one (:class:`AwayService`): the habits
+        it had completed are open again when their target isn't met without that time."""
+        repo = self._ctx.repo
+
+        def unmet(habit_id: int, day: date) -> bool:
+            habit = repo.get_habit(habit_id)
+            if habit is None or not habit.is_auto:
+                return False
+            sessions = repo.sessions_between(*self._ctx.day_bounds(day))
+            return not hcore.auto_satisfied(habit, hcore.focused_minutes(sessions, habit.project))
+
+        self._reopen_by_session(unmet)
+
+    def _reopen_by_session(self, which: Callable[[int, date], bool]) -> None:
+        """Take back "done" for the habits (id, day) that only the session completed, not the user."""
+        repo, reopened = self._ctx.repo, False
+        if repo.closed:
             return
-        ctx.events.data_changed.emit("habits")
+        try:
+            for hid, day, at in repo.kv_get(BY_SESSION_KEY) or []:
+                d = from_date_str(day)
+                by_session = any(lg.habit_id == hid and to_iso(lg.at) == at for lg in repo.habit_logs_for_date(d))
+                if by_session and which(hid, d):
+                    repo.set_habit_status(hid, d, None)
+                    reopened = True
+        except sqlite3.Error:
+            log.exception("Could not open the habits of a session again")
+        if reopened:
+            self._ctx.events.data_changed.emit("habits")
+
+    def _forget_by_session(self) -> None:
+        """Another session starts, or this one was abandoned: what was done stays as it is."""
+        try:
+            if not self._ctx.repo.closed and self._ctx.repo.kv_get(BY_SESSION_KEY):
+                self._ctx.repo.kv_set(BY_SESSION_KEY, None)
+        except sqlite3.Error:
+            log.exception("Could not forget the habits a session completed")
 
     def _on_day_changed(self) -> None:
         if self._ctx.repo.closed:

@@ -226,7 +226,8 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   than its row's, that row is closed as `ended_early` and the session goes on in a new row with the time
   that is left, so today's work counts for today. That emits `session_split`, not `session_finished`:
   for the user nothing has ended. A part under 60 s gets no row of its own: before the night the row
-  moves to the new day, and at the end the last seconds go to the row before (`merge_session`). The last
+  moves to the new day, and at the end the last seconds go to the row before (`merge_session`). Removing
+  time away from an ended session can leave a part that short too: `join_short_parts()` joins it. The last
   row gets the outcome; `abandon()` marks all of them. Time away that is removed from an earlier row
   goes back on the timer.
 - **Natural completion order:** transaction (row ended, snapshot cleared or set to break) →
@@ -280,7 +281,8 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `engine_snapshot`, `ended_session_rows` (the last session that ended in more than one row),
 `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
-`habits_done_by_running_session` (habits its evening completed, taken back if it is abandoned),
+`habits_done_by_running_session` (habits the running or last session completed, taken back if it is
+abandoned or if the time that completed them is removed),
 `goal_reminder_later` (goals put off with "10 min later", with how often),
 `last_deleted_task` (so a new goal never gets the id of a deleted one),
 `skipped_goals` (today's goals that were skipped, see *What is next*),
