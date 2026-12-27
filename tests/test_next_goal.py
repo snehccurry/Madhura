@@ -272,6 +272,39 @@ def test_skipped_goals_are_passed_over_everywhere(day: AppContext) -> None:
     assert _offered(day) == "A"  # only what was skipped is left
 
 
+def test_going_back_to_a_skipped_goal_leads_on_to_the_one_below(day: AppContext) -> None:
+    write, _invoice = _plan(day, "Write Invoice")
+    call, _gym = _add(day, "Call", at="10:10"), _add(day, "Gym", at="18:00")
+    day.events.data_changed.emit("tasks")
+    assert day.goal_reminders is not None
+    day.goal_reminders.start(call)  # "Start" on the reminder
+    advance(day, day.engine.planned_seconds + 1)
+    pump()
+    sheet = day.window.sheet_host.current()  # type: ignore[union-attr]
+    assert sheet.next_row.goal.title == "Gym"
+    sheet.done_button.click()
+    assert _offered(day) == "Gym"
+    page_of(day).idle_view.up_next.start_task(write)
+    win_of(day).pages["plan"].refresh()  # type: ignore[attr-defined]
+    assert day.nudges.first_task().title == "Invoice"  # type: ignore[union-attr]
+    advance(day, day.engine.planned_seconds + 1)
+    pump()
+    sheet = day.window.sheet_host.current()  # type: ignore[union-attr]
+    assert sheet.next_row.goal.title == "Invoice"
+    sheet.main_button.click()
+    pump()
+    assert page_of(day).active_view.next_field.text() == "Invoice"
+    advance(day, 5 * 60 + 1)
+    assert _offered(day) == "Invoice"
+
+
+def test_after_a_goal_further_down_the_chain_can_be_taken_from_the_top(day: AppContext) -> None:
+    a, b, _c, d, _e, _f = _plan(day, "A B C D E F")
+    for goal, then in ((d, "E"), (a, "B"), (b, "C")):
+        _work_on(day, goal).done_button.click()
+        assert _offered(day) == then
+
+
 def test_a_new_goal_on_top_is_next(day: AppContext) -> None:
     _a, b, _c = _plan(day, "A B C")
     _work_on(day, b).done_button.click()
@@ -340,6 +373,52 @@ def test_an_ai_app_can_put_a_goal_first(day: AppContext) -> None:
     assert _offered(day) == "C"
     ai("order_goals", ids=[a, c])
     assert _offered(day) == "A"
+
+
+def test_an_ai_app_that_reorders_goals_only_touches_those_that_move(day: AppContext) -> None:
+    a, b, c, d = _plan(day, "A B C D")
+    _work_on(day, b).done_button.click()
+    assert _offered(day) == "C"
+    day.settings.update(connector_enabled=True)
+    ai = Caller(day)
+    ai("order_goals", ids=[a, b, d, c])
+    assert _offered(day) == "D"  # and not A, which nobody touched
+    ai("order_goals", ids=[c, a, b, d])
+    assert _offered(day) == "C"
+    _work_on(day, c).done_button.click()
+    assert _offered(day) == "D"  # A is still a skipped one
+
+
+@pytest.mark.parametrize("then", ["done", "Start next", "a break"])
+def test_a_block_ended_early_with_its_goal_done_goes_on_down_the_chain(day: AppContext, then: str) -> None:
+    _a, b, c = _plan(day, "A B C")
+    page_of(day).idle_view.up_next.start_task(b)
+    plan = win_of(day).pages["plan"]
+    assert isinstance(plan, PlanPage)
+    plan.refresh()
+    assert plan.goal_row(c).model.state == "next"  # type: ignore[union-attr]
+    advance(day, 20 * 60)
+    day.engine.finish()
+    pump()
+    sheet = day.window.sheet_host.current()  # type: ignore[union-attr]
+    assert isinstance(sheet, sc.SessionCompleteSheet) and sheet.next_row.goal.title == "A"  # type: ignore[union-attr]
+    for offered in ("C", "A", "C"):
+        sheet.mark_done.click()  # type: ignore[union-attr]
+        assert sheet.next_row.title_label.full_text() == offered
+    if then == "Start next":
+        sheet.next_row.start_button.click()
+        assert day.engine.planned_task_id == c
+        return
+    if then == "a break":
+        sheet.main_button.click()
+        pump()
+        assert page_of(day).active_view.next_field.text() == "C"
+        advance(day, 5 * 60 + 1)
+    else:
+        sheet.done_button.click()
+    assert _offered(day) == "C"
+    _work_on(day, c).done_button.click()
+    assert _offered(day) == "A"  # only what was skipped is left
 
 
 def test_a_block_ended_early_skips_nothing(day: AppContext) -> None:

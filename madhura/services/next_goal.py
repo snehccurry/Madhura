@@ -4,8 +4,9 @@ break view and nudges.
 It is **the first unfinished goal of today**, except that
 
 * goals that were **skipped** are passed over: they stood above a goal while a block on it ran and was
-  completed. Moving a skipped goal, giving it another time or working on it makes it count again
-  (``Repository.skipped_goals``); a goal added or moved to the top was never skipped. When only
+  completed, or ended early with that goal ticked off. Moving a skipped goal, giving it another time
+  or working on it makes it count again (``Repository.skipped_goals``), and working on it also brings
+  back the skipped goals below it. A goal added or moved to the top was never skipped. When only
   skipped goals are left, the first of them is next;
 * the goal **just finished** is left out in its summary, and everywhere else until that summary is
   answered: "Mark done" is ticked there, so it most likely is. Left unticked, it needs another block
@@ -37,14 +38,14 @@ SUMMARY_KEY = "pending_complete"
 
 
 def next_goal(
-    ctx: AppContext, session: Session | None = None, among: Iterable[PlannedTask] | None = None
+    ctx: AppContext, session: Session | None = None, among: Iterable[PlannedTask] | None = None, ticked: bool | None = None
 ) -> PlannedTask | None:
     """The goal to do next (see the module docstring), or None. *session* is the one whose summary
-    asks; with *among* (the goals with one person) only those are looked at."""
+    asks and *ticked* its "Mark done"; with *among* (the goals with one person) only those are looked at."""
     repo, engine = ctx.repo, ctx.engine
     try:
         goals = repo.tasks_for_date(ctx.today())
-        skipped = repo.skipped_goals()
+        skipped = repo.skipped_goals(ticked)
         if session is not None:
             busy = session.planned_task_id
         elif engine.is_active:

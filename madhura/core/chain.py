@@ -13,7 +13,8 @@ in some other order (added from Up next, moved from another day, or the day star
 
 A second rule decides what comes next (:func:`next_goal`): the first unfinished goal, passing over
 goals that were *skipped*. A goal is skipped when a focus block runs on one below it
-(:func:`open_above`) and is completed, until it is moved or worked on (``Repository.skipped_goals``).
+(:func:`open_above`) and gets that goal done, until it is moved or the user goes back to it or to one
+above it (``Repository.skipped_goals``).
 """
 
 from __future__ import annotations
