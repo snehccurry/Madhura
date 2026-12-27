@@ -19,7 +19,7 @@ Plan your day by talking to Claude or Codex, see why it matters in every reminde
 
 - **Madhura never pauses a session by itself.** Missed check-ins, being away and sleep no longer pause it; time the computer was asleep still isn't counted. The old behavior is Settings → Check-ins → *Pause when I seem away* (off).
 - **Quitting doesn't pause it either.** The session carries on at the next start, without the time in between.
-- **A session that goes on the next day counts for both days**: what you did yesterday stays with yesterday, and the rest counts for today.
+- **A session that goes on the next day counts for both days**: what you did yesterday stays with yesterday, and the rest counts for today. It is still one session: finishing shows all of it, and abandoning discards all of it.
 - *Export everything* includes your preferences.
 - **Shortcuts moved by one** to make room for Plan: Habits is now <kbd>Ctrl</kbd>+<kbd>3</kbd>, Insights <kbd>Ctrl</kbd>+<kbd>4</kbd> and Settings <kbd>Ctrl</kbd>+<kbd>5</kbd> (<kbd>Ctrl</kbd>+<kbd>,</kbd> still works).
 - The next goal in the chain is offered by name after a session, on a break and in nudges. A goal you skipped waits until the others are done, unless you move it.

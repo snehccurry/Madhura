@@ -366,6 +366,13 @@ class Repository:
         """Delete a session (its check-ins cascade; captures keep their text with session_id NULL)."""
         self._exec("DELETE FROM sessions WHERE id = ?", (int(session_id),))
 
+    def merge_session(self, session_id: int, into_id: int) -> None:
+        """Delete a session after giving its check-ins and captures to session *into_id*."""
+        with self.transaction():
+            for table in ("checkins", "captures"):
+                self._exec(f"UPDATE {table} SET session_id = ? WHERE session_id = ?", (int(into_id), int(session_id)))
+            self.delete_session(session_id)
+
     def sessions_between(
         self,
         start_dt: datetime,

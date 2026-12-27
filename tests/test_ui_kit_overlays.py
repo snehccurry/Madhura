@@ -832,6 +832,24 @@ def test_the_users_words_are_never_dropped_from_the_news(qtbot) -> None:  # type
     assert sorted(expired) == [*quoted, *plain, plain[-1] + 1]  # each one ends exactly once
 
 
+def test_flush_hands_back_the_words_nobody_has_seen(qtbot, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("madhura.ui.widgets.toast._CANCELLED_QUIT_MS", 30)
+    win = _window(qtbot)
+    host = ToastHost(win)
+    expired: list[int] = []
+    host.expired.connect(expired.append)
+    shown = host.show("Task deleted", "info", "Undo", lambda: None)
+    first = host.show("Claude saved “1”", WORDS, wait=True)
+    plain = host.show("Claude finished “Write”", wait=True)
+    assert host.flush() == host.flush() == ["Claude saved “1”"] and expired == [plain, shown]
+    qtbot.waitUntil(host.is_showing, timeout=2000)  # logging off was cancelled: it still gets its turn
+    assert host.text() == "Claude saved “1”" and first not in expired
+    assert host.flush() == [] and not host.is_showing()  # on screen: seen
+    win.hide()
+    host.show("Claude saved “2”", WORDS, wait=True)
+    assert host.flush() == ["Claude saved “2”"] and host.is_held()
+
+
 def test_a_long_toast_wraps_and_stays_long_enough_to_read(qtbot) -> None:  # type: ignore[no-untyped-def]
     win = _window(qtbot)
     host = ToastHost(win)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from test_o_support import (  # noqa: F401
     advance,
     dispose_octx,
@@ -59,6 +61,29 @@ def miss_until_paused(ctx: AppContext) -> None:
         run_to_prompt(ctx)
         advance(ctx, ctx.checkins.seconds_left() + 1, 1)
     assert str(ctx.engine.state) == "paused"
+
+
+# --------------------------------------------------------------------------- after a night
+
+
+def test_the_answer_the_next_morning_is_recorded(octx: AppContext) -> None:  # noqa: F811
+    ck, engine = octx.checkins, octx.engine
+    octx.settings.update(auto_pause=True)
+    evening = start(octx)
+    miss_until_paused(octx)
+    before = engine.focused_seconds
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    wait_paused(octx, 2)
+    answered: list[str] = []
+    ck.answered.connect(answered.append)
+    ck.popup.back_button.click()
+    reasons = ck.popup.reasons
+    QTest.mouseClick(reasons, Qt.MouseButton.LeftButton, pos=reasons.chip_rect("Phone").center())
+    assert answered == ["drifted"] and str(engine.state) == "focus"
+    assert engine.session_id != evening and engine.focused_seconds == pytest.approx(before)
+    assert records(octx) == [("drifted", "Phone")] and records(octx, evening) == [("missed", None)] * 2
+    assert ck.counts() == {"focused": 0, "drifted": 1, "missed": 2}  # one session: both days
 
 
 # --------------------------------------------------------------------------- pure helpers

@@ -245,7 +245,7 @@ class ConnectorService:
         sessions = repo.sessions_between(start, end)
         focused = analytics.total_seconds(sessions)
         if d == today and str(ctx.engine.state) in _RUNNING:
-            focused += int(ctx.engine.focused_seconds)
+            focused += int(ctx.engine.row_focused_seconds)
         goals = repo.tasks_for_date(d)
         habits = [h for h in repo.habits() if hcore.is_scheduled(h, d)]
         habits.sort(key=lambda h: hcore.sort_key(h, day_start_hour=dsh))

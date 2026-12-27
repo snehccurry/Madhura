@@ -1385,8 +1385,9 @@ class ActiveView(QWidget):
         window.show_sheet(sheet)
 
     def _abandon(self, session_id: int) -> None:
+        """*session_id*: the row the question was asked about (over a night the session gets a new one)."""
         engine = self._ctx.engine
-        if engine.session_id == session_id and engine.is_active:
+        if engine.owns_row(session_id):
             engine.abandon()
 
     def _save_capture(self) -> None:

@@ -391,6 +391,20 @@ def test_primary_plan_now(octx: AppContext) -> None:  # noqa: F811
     assert win.task_focus_requests == 1
 
 
+def test_continue_after_a_night_is_as_long_as_the_session_was(octx: AppContext) -> None:  # noqa: F811
+    engine = octx.engine
+    engine.start("Refactor billing", 60)
+    advance(octx, 50 * 60, 30)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    advance(octx, 5 * 60, 30)
+    engine.finish()
+    label, go_on = octx.nudges.primary_action()
+    assert label == "Continue ‘Refactor billing’"
+    go_on()
+    assert engine.planned_seconds == 3600
+
+
 def test_primary_continue_recent_session(octx: AppContext) -> None:  # noqa: F811
     add_session(octx, "Refactor billing", datetime(2026, 10, 14, 9, 20), minutes=50, project="Core")
     label, cb = octx.nudges.primary_action()

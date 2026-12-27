@@ -654,6 +654,24 @@ def test_quiet_mode_that_ended_during_a_sleep_asks_nothing_on_waking(
     assert asked == ["popup"]  # the next one, a full interval later
 
 
+def test_quiet_mode_that_ends_asks_once(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The session's own second can notice the end of quiet mode before the attention timer does."""
+    ck = octx.checkins
+    heard: list[str] = []
+    monkeypatch.setattr(octx.sound, "play", heard.append)
+    asked: list[str] = []
+    ck.prompt_opened.connect(asked.append)
+    start(octx, 60)
+    octx.attention.set_quiet(20)
+    advance(octx, 20 * 60 - 1, 1)
+    assert ck.is_deferred and not asked
+    advance(octx, 1, 1)
+    assert asked == ["popup"] and heard == ["checkin"]
+    popup = ck.popup
+    advance(octx, 5, 1)
+    assert ck.popup is popup and asked == ["popup"]
+
+
 def test_a_question_left_open_over_night_is_gone(octx: AppContext) -> None:  # noqa: F811
     ck = octx.checkins
     old = start(octx, 60)
