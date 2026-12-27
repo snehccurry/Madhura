@@ -35,7 +35,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from madhura.core import chain
 from madhura.core.habits import LATENESS_CAP_MINUTES, lateness_label
-from madhura.core.models import COUNTED_OUTCOMES, Outcome, PlannedTask, from_iso, to_date_str, to_iso
+from madhura.core.models import PlannedTask, from_iso, to_date_str, to_iso
 from madhura.core.timefmt import fmt_time
 from madhura.services.attention import holds_nudges
 from madhura.services.habit_reminders import CHECK_INTERVAL_MS, STARTUP_DELAY_MS, STRICT_REPEAT_SECONDS
@@ -244,15 +244,12 @@ class GoalReminderService(QObject):
         by_id = {g.id: g for g in goals}
         if not by_id:
             return set()
+        engine = self._ctx.engine
+        found = {engine.planned_task_id} if engine.is_active and engine.planned_task_id is not None else set()
         start, end = self._ctx.day_bounds(self._ctx.today())
-        found: set[int] = set()
-        for s in self._ctx.repo.sessions_between(start, end):
+        for s in self._ctx.repo.sessions_between(start, end):  # the finished ones that count
             goal = by_id.get(s.planned_task_id) if s.planned_task_id is not None else None
-            if goal is None:
-                continue
-            outcome = str(s.outcome)
-            running = outcome == Outcome.ACTIVE.value
-            if running or (outcome in COUNTED_OUTCOMES and (s.ended_at or now) >= self._remind_at(goal)):
+            if goal is not None and (s.ended_at or now) >= self._remind_at(goal):
                 found.add(goal.id)
         return found
 

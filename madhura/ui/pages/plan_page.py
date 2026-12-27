@@ -3,14 +3,15 @@
 Layout::
 
     Plan                              [Today] [Everyone ▾] [Go to date] [+ New goal]
-    One day linked to the next.
-    ╎  Left from earlier days, not linked in yet             Pull all into today
-    ◌── Send the invoice            Left from Mon 12 Oct     [Pull into today]
-    (14) Today                                      2h 15m of your 3h goal planned
+    Your days, linked one after another.
+         Loose links from earlier days                       Pull all into today
+     ◌   Send the invoice  from Mon 12 Oct                       Pull into today
+     ╎   Earlier days
+    (14) Today                                           2h 15m planned · goal 3h
      │   Wednesday, 14 October                                       ▬▬▬▬▬▭▭
-     ●── Prepare slides             ✓ done: node and link are filled
-     │ +
-     ◉── Call Riya                  Next                                 [▶ Start]
+     ●── Prepare slides             done: the node and the link to it are filled
+     +
+     ◉── Call Riya                                                 Next [▶ Start]
      │     15:00  30m  Riya  ● Home
      ◌   Add a goal
     (15) Tomorrow …
@@ -532,7 +533,6 @@ class PlanPage(PageScroll):
         self._pool: dict[_Key, ChainRow] = {}
         self._menu: Menu | None = None
         self._popover: Popover | None = None
-        self._pending_reveal: _Key | None = None
 
         self.today_button = Button("Today", "ghost", icon="undo", size="md", parent=self.column)
         self.today_button.setToolTip("Back to today")
@@ -566,7 +566,7 @@ class PlanPage(PageScroll):
 
         self._tick = QTimer(self)
         self._tick.setInterval(_REFRESH_MS)
-        self._tick.timeout.connect(self.refresh)
+        self._tick.timeout.connect(lambda: None if self.chain.is_dragging() else self.refresh())
         self.verticalScrollBar().valueChanged.connect(lambda _v: self._sync_today_button())
         ctx.events.data_changed.connect(self._on_data_changed)
         ctx.events.day_changed.connect(self._on_day_changed)
@@ -646,6 +646,8 @@ class PlanPage(PageScroll):
             if self._first == self._seen_today:
                 self._first = today
                 self._last = max(self._last, today + timedelta(days=DAYS_STEP - 1))
+            if self._line_at is not None and self._line_at[0] < today:
+                self._line_at = (today, None)  # what is being typed comes along
             self._seen_today = today
         self._days = {}
         if self._person is not None:
@@ -673,9 +675,9 @@ class PlanPage(PageScroll):
         keep_scroll = self.verticalScrollBar().value()
         rows = self._build_rows()
         self.chain.cancel_drag()
-        for key in [k for k, row in self._pool.items() if row not in rows and row is not self.line]:
-            del self._pool[key]
-        self.line.setVisible(self.line in rows)
+        used = {id(row) for row in rows}
+        self._pool = {key: row for key, row in self._pool.items() if id(row) in used}
+        self.line.setVisible(id(self.line) in used)
         self.chain.sync(rows)
         self.verticalScrollBar().setValue(keep_scroll)
         self._refresh_header()
@@ -744,7 +746,9 @@ class PlanPage(PageScroll):
         )
         day_row = self._row(("day", d), lambda: self._make_day(model))
         day_row.apply(model)
-        clash = chain.clashes(goals, self._ctx.day_start_hour())
+        # overlaps count with the whole day, also while only one person's goals are shown
+        whole = goals if person is None or not goals else self._ctx.repo.tasks_for_date(d)
+        clash = chain.clashes(whole, self._ctx.day_start_hour()) if open_day else {}
         running = engine.planned_task_id if engine.is_active else None
         upcoming = chain.next_goal(goals, running) if d == today else None
         rows: list[ChainRow] = [day_row]
@@ -1241,7 +1245,7 @@ class PlanPage(PageScroll):
         self._changed()
 
         def undo() -> None:
-            for fn in reversed(back):
+            for fn in back:  # top to bottom, so each finds the ones above it already in place
                 fn()
 
         self._toast(f"Moved {len(goals)} goals to today", "Undo", undo)

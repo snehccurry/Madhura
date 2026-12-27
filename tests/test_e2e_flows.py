@@ -1028,7 +1028,7 @@ def _visit_all_pages_and_check_theme(j: Journey) -> None:
     assert app_pal.color(QPalette.ColorRole.Window).name() == QColor(pal.bg).name()
     assert app_pal.color(QPalette.ColorRole.WindowText).name() == QColor(pal.text).name()
     window = j.window
-    for key in ("focus", "habits", "insights", "settings"):
+    for key in ("focus", "plan", "habits", "insights", "settings"):
         window.show_page(key)
         j.settle(180)  # page cross-fade
         page = window.page(key)

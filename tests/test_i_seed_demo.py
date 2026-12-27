@@ -49,7 +49,10 @@ def test_seed_demo_contents(seed, tmp_path: Path) -> None:  # noqa: ANN001
         responses = {str(c.response) for c in checkins}
         assert responses == {"focused", "drifted", "missed"}
         assert any(c.reason for c in checkins) and any(str(c.response) == "drifted" and not c.reason for c in checkins)
-        assert len(repo.tasks_for_date(date(2026, 10, 14))) == 4
+        goals = repo.tasks_for_date(date(2026, 10, 14))
+        assert len(goals) == 5 and [(g.person, g.at) for g in goals if g.person] == [("Daniel", "15:00")]
+        assert set(repo.people()) == {"Daniel", "Leo", "Maya", "Priya"}
+        assert all(not g.done for g in repo.tasks_between(date(2026, 10, 15), date(2026, 10, 31)))
         assert repo.unfinished_before(date(2026, 10, 14))
         assert repo.tasks_for_date(date(2026, 10, 15))
         assert len(repo.open_captures()) == 3

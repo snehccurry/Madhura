@@ -27,7 +27,7 @@ def test_create_context_builds_everything(shell: AppContext, data_dir: Path) -> 
     assert (data_dir / "madhura.db").exists()
     assert ctx.repo.today_fn == ctx.today
     assert ctx.tray_available is False
-    for name in ("pill", "checkins", "nudges", "away", "habit_reminders", "window", "day_watcher"):
+    for name in ("pill", "checkins", "nudges", "away", "habit_reminders", "goal_reminders", "window", "day_watcher"):
         assert getattr(ctx, name) is not None, name
     assert isinstance(ctx.window, WindowController)
     assert ctx.day_watcher.is_running()
@@ -129,7 +129,7 @@ def test_events_and_page_keys() -> None:
     ev.toast.connect(lambda t, k: got.append((t, k)))
     ev.toast.emit("Hi", "info")
     assert got == [("Hi", "info")]
-    assert PAGE_KEYS == ("focus", "habits", "insights", "settings")
+    assert PAGE_KEYS == ("focus", "plan", "habits", "insights", "settings")
 
 
 def test_fake_window_controller_records() -> None:
@@ -329,7 +329,7 @@ def test_disposed_context_is_garbage_collected(qapp: QApplication, data_dir: Pat
     panel.done_button.click()
     qtbot.waitUntil(lambda: not isValid(panel), timeout=2000)  # closed → deleted
     del panel
-    for key in ("habits", "insights", "settings"):
+    for key in ("plan", "habits", "insights", "settings"):
         ctx.window.pages[key]  # type: ignore[union-attr]  # build every page
     ref = weakref.ref(ctx)
     dispose_shell(ctx, qapp)

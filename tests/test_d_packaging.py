@@ -85,7 +85,7 @@ def test_self_test_passes(tmp_path: Path) -> None:
     assert done.returncode == 0, text + done.stderr
     assert text.rstrip().endswith(f"Madhura {madhura.__version__} self-test: OK")
     assert "FAIL" not in text
-    for key in ("focus", "habits", "insights", "settings"):
+    for key in ("focus", "plan", "habits", "insights", "settings"):
         assert f"ok    {key} page" in text
     assert done.stdout == text  # also printed
 

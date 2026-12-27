@@ -28,8 +28,8 @@ def _seed_session(ctx: AppContext, minutes: int, start: datetime) -> None:
 def test_sidebar_structure_and_accessibility(shell: AppContext) -> None:  # noqa: F811
     sb = shell.window.sidebar  # type: ignore[union-attr]
     assert isinstance(sb, Sidebar)
-    assert list(sb.items) == ["focus", "habits", "insights", "settings"]
-    assert [i.label() for i in sb.items.values()] == ["Focus", "Habits", "Insights", "Settings"]
+    assert list(sb.items) == ["focus", "plan", "habits", "insights", "settings"]
+    assert [i.label() for i in sb.items.values()] == ["Focus", "Plan", "Habits", "Insights", "Settings"]
     for item in sb.items.values():
         assert item.accessibleName() == item.label()
         assert item.toolTip().startswith(item.label() + " · ")

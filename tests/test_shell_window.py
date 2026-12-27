@@ -290,7 +290,7 @@ def test_escape_blurs_focus(shell: AppContext) -> None:  # noqa: F811
 
 
 def test_page_switch_closes_the_custom_length_popover(shell: AppContext) -> None:  # noqa: F811
-    """Ctrl+3 with the Custom popover open (focus in its stepper): the popover goes with the
+    """Ctrl+4 with the Custom popover open (focus in its stepper): the popover goes with the
     Focus page and focus lands on the new page."""
     win = _win(shell)
     _activate(win)
@@ -298,7 +298,7 @@ def test_page_switch_closes_the_custom_length_popover(shell: AppContext) -> None
     plan.open_custom_duration()
     pop = plan.custom_popover()
     assert pop is not None and pop.is_open() and plan.custom_stepper().hasFocus()
-    _shortcut(win, "Ctrl+3").activated.emit()
+    _shortcut(win, "Ctrl+4").activated.emit()
     assert win.current_page() == "insights"
     assert plan.custom_popover() is None and not pop.isVisible()
     assert QApplication.focusWidget() is win.page("insights")
