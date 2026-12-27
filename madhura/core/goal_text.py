@@ -46,8 +46,8 @@ _WITH = re.compile(r"(?<!\S)with\s+", re.IGNORECASE)
 _OF = re.compile(r"['’]s?$")
 #: What may follow a name that ends the line.
 _CLOSING = " .,;!"
-#: What follows a name in front that is not part of a sentence ("@Riya lunch", not "@Riya and Sam").
-_IN_FRONT = re.compile(r"\s+(?!(?:and|&)\s)", re.IGNORECASE)
+#: What follows a name in front that belongs to it ("@Riya and Sam lunch", "@Riya is coming").
+_GOES_ON = re.compile(r"[&+/@]|(?:and|or|is|was|has|will)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,10 @@ def _take_person(text: str, people: Collection[str]) -> tuple[str, str | None]:
         before, after = text[: match.start()], words[len(name) :]
         if not after.strip(_CLOSING):
             return before, name
-        return (after if not before.strip() and _IN_FRONT.match(after) else before + words), name
+        # "@Riya lunch" is lunch, with Riya; "@Riya Sen lunch" can be a longer name and keeps its words
+        goal = after.lstrip()
+        cut = not before.strip() and goal != after and not goal[0].isupper() and not _GOES_ON.match(goal)
+        return (after if cut else before + words), name
     for match in _WITH.finditer(text):
         rest = text[match.end() :]
         known = _known(rest, people)

@@ -284,6 +284,7 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `goal_reminder_later` (goals put off with "10 min later", with how often),
 `last_deleted_task` (so a new goal never gets the id of a deleted one),
 `skipped_goals` (today's goals that were skipped, see *What is next*),
+`plan_card_words` (words on the plan card that have no goal, see *"What if I don't?"*),
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
 `insights_range`, `tray_hint_shown`, `unseen_words`, `recovered_from`.
 
@@ -373,6 +374,13 @@ other modes, so it never fires while you present, are away, or outside your work
 path invents, suggests or changes a text: a session only reuses the words written for the same
 goal or title (`repo.fear_for_title`).
 
+What the user types on the Focus page is never lost. Words typed for a goal are saved to it as soon as
+the focus leaves the plan card, the *Up next* field closes, or the page gives way to a session, a break
+or another page (`IdleView.leave()`), whatever started it; a session that has just started on that goal
+gets them too. Only <kbd>Esc</kbd> throws them away. Words without a goal stay on the plan card until a
+block starts from there, also over a restart (kv `plan_card_words`). `flush_data()` does the same when
+Madhura quits, and for an open goal form.
+
 ## The connector (Claude, Codex)
 
 ```mermaid
@@ -445,7 +453,8 @@ and *Undo* in the toast puts the goal back in its old place.
 **Typing a goal.** `core/goal_text.py` reads `Call @Riya 15:00 30m #Home` and takes only what can't mean
 anything else: a time, a length, `@name` / "with Name" (or a name already on another goal) and
 `#project`. An `@name` at the end or in front leaves the title (`@Riya lunch` is "lunch"); one inside
-the sentence stays in it. What it understood is shown as removable tags before anything is saved.
+the sentence, or in front of words that can belong to it (`@Riya Sen lunch`, `@Riya and Sam lunch`),
+stays in it. What it understood is shown as removable tags before anything is saved.
 *Details* opens the sheet (`ui/pages/goal_editor.py`) with the same values. The "What if I don't?" field
 is never filled in or suggested: only the user writes it.
 
@@ -454,9 +463,11 @@ sheet and panel, the break view, nudges, the plan card and the Plan page). It is
 goal of today**, with these exceptions:
 
 - **Skipped goals are passed over.** While a block runs, the unfinished goals that were above its goal
-  when it began count as skipped, and when it is completed they stay that for the rest of the day
-  (`Repository.skipped_goals()`). Moving such a goal, giving it another time or working on it ends that. A
-  goal that is added or moved to the top, also during the block, is simply the first one. When only
+  when it began count as skipped, and when it is completed, or ended early with its goal ticked off, they
+  stay that for the rest of the day (`Repository.skipped_goals()`). Moving such a goal, giving it another
+  time or working on it ends that; working on it also brings back the skipped goals below it. When an AI
+  app puts the goals in order, only those that really move count again (or the first one, when the order
+  was like that already). A goal that is added or moved to the top is simply the first one. When only
   skipped goals are left, the first of them is next.
 - **The goal just finished is not offered in its own summary**, nor anywhere else until the summary is
   answered, because *Mark done* is ticked there. Left unticked, the goal needs another block and is

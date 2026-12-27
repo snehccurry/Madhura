@@ -378,31 +378,6 @@ def test_undoing_a_delete_brings_the_goal_back_to_the_card(focus: AppContext, ot
     assert shown() == (thesis, "Thesis", 90, "Archive", "No degree")
 
 
-@pytest.mark.parametrize("others", [0, 1])
-def test_words_typed_on_the_card_are_never_lost(focus: AppContext, others: int) -> None:  # noqa: F811
-    """They are saved when the block starts, so until then the card keeps them and their goal."""
-    repo, card = focus.repo, _card(focus)
-    client = repo.add_task("Client call", 25, plan_date=TODAY)
-    for i in range(others):
-        repo.add_task(f"Other {i}", 15, plan_date=TODAY)
-    focus.engine.start_break(1)
-    advance(focus, 61, step=30)
-    pump()
-    card.fear_field.line_edit.setFocus()
-    QTest.keyClicks(card.fear_field.line_edit, "The client leaves")
-    _delete_and_undo(focus, client)
-    assert (card.planned_task_id(), card.task_field.text(), card.fear_field.text()) == (client, "Client call", "The client leaves")
-    repo.update_task(client, title="Call the client")  # renamed on its row, or by an AI app
-    focus.events.data_changed.emit("tasks")
-    assert (card.task_field.text(), card.fear_field.text()) == ("Call the client", "The client leaves")
-    repo.place_task(repo.add_task("Urgent", 25, plan_date=TODAY), TODAY, 0)
-    focus.events.data_changed.emit("tasks")
-    assert (card.task_field.text(), card.fear_field.text()) == ("Call the client", "The client leaves")
-    key(card.fear_field.line_edit, Qt.Key.Key_Return)
-    assert focus.engine.planned_task_id == client and focus.engine.fear == "The client leaves"
-    assert repo.get_task(client).fear == "The client leaves"
-
-
 def test_the_empty_card_takes_the_next_goal_unless_it_is_used(focus: AppContext) -> None:  # noqa: F811
     first = focus.repo.add_task("First", 25, plan_date=TODAY)
     focus.engine.start_break(1)

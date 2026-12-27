@@ -20,6 +20,7 @@ from madhura.core.models import FEAR_MAX, PlannedTask
 from madhura.core.timefmt import fmt_date_short
 from madhura.ui import theme
 from madhura.ui.pages._plan_kit import TITLE_MAX
+from madhura.ui.pages.focus._idle_helpers import UNSAVED_WORDS_KEY, save_words
 from madhura.ui.pages.habit_editor import _FormRow
 from madhura.ui.shortcuts_sheet import display_keys
 from madhura.ui.widgets.buttons import Button
@@ -342,6 +343,18 @@ class GoalEditorSheet(SheetContent):
         if "fear" in changes and engine.is_active and engine.planned_task_id == goal.id:
             engine.set_fear(changes["fear"])  # the running session shows the same words
         return goal.id
+
+    def keep_words(self) -> None:
+        """Madhura quits with the form open. What was typed under "What if I don't?" is saved to the goal;
+        for a new goal, its name and words wait on the plan card (unless that holds others)."""
+        repo, data = self._ctx.repo, self.values()
+        if data["fear"] == self._opened["fear"]:
+            return
+        if self._goal is not None and save_words(self._ctx, self._goal.id, data["fear"] or ""):
+            return
+        if data["fear"] and repo.kv_get(UNSAVED_WORDS_KEY) is None:
+            kept = {"title": data["title"], "words": data["fear"], "minutes": data["minutes"], "project": data["project"]}
+            repo.kv_set(UNSAVED_WORDS_KEY, kept)
 
     # ------------------------------------------------------------------ sheet hooks
     def initial_focus_widget(self) -> QWidget | None:

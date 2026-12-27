@@ -29,7 +29,7 @@ class Popover(QWidget):
     when there is no room). Closes on outside click (a click on the anchor closes it without
     re-triggering) or Esc, restoring focus to the anchor, and when the anchor is hidden (page
     switch, view swap, window hidden). Follows the anchor when the window is resized or the
-    anchor moves (layout change, scrolling). Emits ``closed``.
+    anchor moves (layout change, scrolling). Emits ``closed``; :attr:`cancelled` tells whether it was Esc.
 
     Anchor it to something that stays: a button that only shows on a hovered or selected row hides
     as soon as the popover takes the focus, and would close it. Pass the row, and the button's
@@ -58,6 +58,8 @@ class Popover(QWidget):
         self._offset = offset
         self._content = content
         self._open = False
+        #: True when Esc closed it: what was typed in it isn't wanted.
+        self.cancelled = False
         self._reposition_pending = False
         self._prev_focus: QWidget | None = None
         lay = QVBoxLayout(self)
@@ -84,6 +86,7 @@ class Popover(QWidget):
         if self._open:
             return
         self._open = True
+        self.cancelled = False
         self._prev_focus = QApplication.focusWidget()
         self.adjustSize()
         self._position()
@@ -201,6 +204,7 @@ class Popover(QWidget):
             return on_anchor  # swallow the click that would re-open it
         if et == QEvent.Type.KeyPress and isinstance(event, QKeyEvent) and event.key() == Qt.Key.Key_Escape:
             if QApplication.activePopupWidget() is None:
+                self.cancelled = True
                 self.dismiss()
                 return True
         return False

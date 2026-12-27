@@ -182,14 +182,14 @@ class FocusPage(QWidget):
         self._refresh_active_banners()
 
     def _switch_to(self, index: int) -> None:
+        if index == ACTIVE:
+            self.idle_view.leave()
         old = self._stack.currentWidget()
         fw = QApplication.focusWidget()
         if fw is not None and old is not None and (fw is old or old.isAncestorOf(fw)):
             # Never let focus fall onto the next tab stop of the new view (a "Finish" button
             # under Space would end the session); park it on the page.
             self.setFocus(Qt.FocusReason.OtherFocusReason)
-        if index == ACTIVE:
-            self.idle_view.plan_card.close_popovers()
         animations.cross_fade(self._stack, index, CROSS_FADE_MS)
 
     def _apply_deferred_focus(self) -> None:
@@ -423,5 +423,5 @@ class FocusPage(QWidget):
     # ================================================================== misc
 
     def flush_pending(self) -> None:
-        """Commit pending undo-deletes (quit path also flushes through the toast host)."""
+        """Commit pending undo-deletes and typed words (quit, logoff: ``app.flush_data``)."""
         self.idle_view.flush_pending()

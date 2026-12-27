@@ -360,10 +360,10 @@ class _NextGoal(QWidget):
         self.start_button = Button("Start", "secondary", icon="play", size="sm", parent=self)
         row.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-    def refresh(self, offer: bool, *, button: bool = True) -> PlannedTask | None:
+    def refresh(self, offer: bool, *, button: bool = True, ticked: bool | None = None) -> PlannedTask | None:
         """Look up what is next (nothing unless *offer*). *button* False leaves starting it to the
-        primary button. Returns the goal."""
-        goal = next_goal(self._ctx, self._session) if offer else None
+        primary button; *ticked* is the state of "Mark done". Returns the goal."""
+        goal = next_goal(self._ctx, self._session, ticked=ticked) if offer else None
         self.goal = goal
         self.setVisible(goal is not None)
         self.start_button.setVisible(button)
@@ -535,6 +535,8 @@ class SessionCompleteSheet(SheetContent):
         self.main_button.clicked.connect(self._on_primary)
         self.next_row.start_button.clicked.connect(self.start_next)
         self.break_chips.selectionChanged.connect(lambda _v: self._sync_actions())
+        if self.mark_done is not None:
+            self.mark_done.toggled.connect(lambda _on: self._sync_actions())
         self._check_timer = _one_shot(self, self.check.play)
         self.finished.connect(self._commit)
         ctx.engine.state_changed.connect(self._on_engine_state)
@@ -628,7 +630,8 @@ class SessionCompleteSheet(SheetContent):
         self.main_button.setVisible(idle)
         offer_break = idle and self.breaks_offered()
         self.break_row.setVisible(offer_break)
-        upcoming = self.next_row.refresh(idle, button=offer_break)
+        ticked = self.mark_done.isChecked() if self.mark_done is not None else None
+        upcoming = self.next_row.refresh(idle, button=offer_break, ticked=ticked)
         if idle:
             other = "Start next" if upcoming is not None else "Plan next"
             self.main_button.setText(f"Take a {self.selected_break_minutes()}-min break" if offer_break else other)

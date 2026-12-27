@@ -143,9 +143,37 @@ def test_a_completed_block_skips_the_unfinished_goals_above(repo: Repository) ->
     _block(repo, d)
     assert repo.skipped_goals() == {a, b, c}  # C was never ticked off
     _block(repo, b, "ended_early")
-    assert repo.skipped_goals() == {a, c}  # worked on after all
+    assert repo.skipped_goals() == {a}  # worked on after all, and C follows it
     repo.reset_all()
     assert repo.skipped_goals() == set()
+
+
+def test_a_block_ended_early_skips_once_its_goal_is_ticked_off(repo: Repository) -> None:
+    a, b, c, d = (repo.add_task(t, plan_date=DAY) for t in "ABCD")
+    _block(repo, c, "ended_early")
+    assert (repo.skipped_goals(), repo.skipped_goals(ticked=True)) == (set(), {a, b})
+    repo.set_task_done(c, True)
+    assert (repo.skipped_goals(), repo.skipped_goals(ticked=False)) == ({a, b}, set())
+    repo.set_task_done(c, False)  # an undo
+    assert repo.skipped_goals() == set()
+    repo.set_task_done(c, True)
+    repo.place_task(b, DAY, 0)
+    assert repo.skipped_goals() == {a}
+    _block(repo, d, "ended_early")
+    assert repo.skipped_goals() == {a}  # kept when another block follows
+
+
+def test_reordering_brings_back_only_the_goals_that_move(repo: Repository) -> None:
+    a, b, c, d, e = (repo.add_task(t, plan_date=DAY) for t in "ABCDE")
+    _block(repo, d)
+    repo.set_task_done(d, True)
+    repo.reorder_tasks([a, b, e, c, d])
+    assert repo.skipped_goals() == {a, b, c}  # only E moved
+    repo.reorder_tasks([b, a, e, c, d])
+    assert repo.skipped_goals() == {a, c}
+    other = [repo.add_task(t, plan_date=NEXT) for t in "XY"]
+    repo.reorder_tasks(other[::-1])
+    assert repo.skipped_goals() == {a, c}  # another day
 
 
 @pytest.mark.parametrize(("outcome", "after"), [("completed", "B"), ("ended_early", ""), ("abandoned", "")])

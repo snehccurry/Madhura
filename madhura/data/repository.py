@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from enum import Enum
 from itertools import groupby
 from pathlib import Path
@@ -328,9 +329,12 @@ class Repository:
                 (task, _opt_str(project), planned_task_id, to_iso(started_at), int(round(planned_seconds)), clean_fear(fear)),
             )
             session_id = int(cur.lastrowid)  # type: ignore[arg-type]
-            skips = self._skips()
-            skips |= {"block": session_id, "passed": chain.open_above(self.tasks_for_date(self._today()), planned_task_id)}
-            self._save_skips(skips)
+            skips, goals = self._skips(), self.tasks_for_date(self._today())
+            skips["ids"] |= self._passed_early(skips)
+            if planned_task_id in skips["ids"]:  # the user went back up: on from there, the goals below count again
+                day = [g.id for g in goals]
+                skips["ids"] -= set(day[day.index(planned_task_id) :]) if planned_task_id in day else {planned_task_id}
+            self._save_skips(skips | {"block": session_id, "passed": chain.open_above(goals, planned_task_id)})
         return session_id
 
     def update_session(self, session_id: int, **fields: Any) -> None:
@@ -728,21 +732,42 @@ class Repository:
         return got
 
     def reorder_tasks(self, ids: Sequence[int]) -> None:
-        """Set positions 0..n-1 following *ids*."""
+        """Set positions 0..n-1 following *ids*. Goals that move among the unfinished ones aren't skipped
+        any more; when the order was like that already, its first goal is the one wanted next."""
         with self.transaction():
-            self.set_skipped(ids, False)  # an order of the user's own
+            before = self._open_today()
             for position, task_id in enumerate(ids):
                 self._exec("UPDATE tasks SET position = ? WHERE id = ?", (position, int(task_id)))
+            if set(ids) & set(before):
+                after = self._open_today()
+                same = SequenceMatcher(None, before, after, autojunk=False).get_matching_blocks()
+                kept = {i for m in same for i in after[m.b : m.b + m.size]}
+                self.set_skipped(after[:1] if after == before else set(after) - kept, False)
+
+    def _open_today(self) -> list[int]:
+        return [t.id for t in self.tasks_for_date(self._today()) if not t.done]
 
     # ------------------------------------------------------------------ skipped goals
 
-    def skipped_goals(self) -> set[int]:
+    def skipped_goals(self, ticked: bool | None = None) -> set[int]:
         """Today's goals that were skipped: they stood above a goal when a block on it began and when it
-        was completed. While it runs they already count. Moving a goal, giving it another time or
-        working on it ends that. What is next passes over them (:func:`madhura.core.chain.next_goal`)."""
+        was completed, or ended early with that goal ticked off. While it runs they already count. Moving
+        a goal, giving it another time or working on it or on one above it ends that. What is next passes
+        over them (:func:`madhura.core.chain.next_goal`). *ticked* says whether the goal of the last block
+        is about to be ticked off ("Mark done" in its summary); None = as it is."""
         skips = self._skips()
         block = self.get_session(skips["block"]) if skips["passed"] else None
-        return skips["ids"] | (skips["passed"] if block is not None and block.outcome == Outcome.ACTIVE else set())
+        if block is not None and block.outcome == Outcome.ACTIVE:
+            return skips["ids"] | skips["passed"]
+        return skips["ids"] | self._passed_early(skips, ticked)
+
+    def _passed_early(self, skips: Mapping[str, Any], ticked: bool | None = None) -> set[int]:
+        """The goals passed over by the last block when it ended early with its goal ticked off."""
+        block = self.get_session(skips["block"]) if skips["passed"] else None
+        goal = self.get_task(block.planned_task_id) if block is not None and block.planned_task_id is not None else None
+        if block is None or goal is None or block.outcome != Outcome.ENDED_EARLY or not (goal.done if ticked is None else ticked):
+            return set()
+        return skips["passed"] & chain.open_above(self.tasks_for_date(self._today()), goal.id)
 
     def set_skipped(self, ids: Iterable[int], skipped: bool) -> None:
         """Mark today's goals *ids* as skipped, or not skipped any more."""
