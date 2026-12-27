@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-#: The full set (72 files) is for review, not for the repository; ``build/`` is git-ignored.
+#: The full set (98 files) is for review, not for the repository; ``build/`` is git-ignored.
 DEFAULT_OUT = REPO_ROOT / "build" / "screenshots"
 #: Where ``--readme`` writes the curated set the README and docs link to.
 README_OUT = REPO_ROOT / "docs" / "screenshots"

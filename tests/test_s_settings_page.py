@@ -114,6 +114,20 @@ def test_default_duration_follows_presets_and_custom_default(s_shell: AppContext
     assert dict(select.options())[120] == "2 hours"
 
 
+def test_planned_goal_reminder_rows(s_shell: AppContext) -> None:
+    page = settings_page(s_shell)
+    toggle, lead = page.controls["goal_reminders"], page.controls["goal_reminder_lead"]
+    assert toggle.isChecked() and toggle.accessibleName() == "Remind me about planned goals"
+    assert lead.value() == 0 and page.rows["goal_reminder_lead"].isEnabled()
+    s_shell.settings.update(goal_reminder_lead=10)
+    pump()
+    assert lead.value() == 10
+    toggle.click()
+    assert _get(s_shell, "goal_reminders") is False and not page.rows["goal_reminder_lead"].isEnabled()
+    toggle.click()
+    assert _get(s_shell, "goal_reminders") is True and page.rows["goal_reminder_lead"].isEnabled()
+
+
 # =========================================================================== Check-ins & breaks
 
 

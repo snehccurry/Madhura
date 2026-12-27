@@ -862,7 +862,6 @@ class AddLine(ChainRow):
     submitted = Signal(object)
     details_requested = Signal(object)
     closed = Signal()
-    resized = Signal()
 
     HINT = "You can add a time (15:00), a length (30m) or a person (with Sam)."
 
