@@ -226,7 +226,8 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   than its row's, that row is closed as `ended_early` and the session goes on in a new row with the time
   that is left, so today's work counts for today. That emits `session_split`, not `session_finished`:
   for the user nothing has ended. A part under 60 s gets no row of its own: before the night the row
-  moves to the new day, and at the end the last seconds go to the row before (`merge_session`). The last
+  moves to the new day, and at the end the last seconds go to the row before (`merge_session`). Removing
+  time away from an ended session can leave a part that short too: `join_short_parts()` joins it. The last
   row gets the outcome; `abandon()` marks all of them. Time away that is removed from an earlier row
   goes back on the timer.
 - **Natural completion order:** transaction (row ended, snapshot cleared or set to break) →

@@ -824,6 +824,7 @@ class FocusEngine(QObject):
                     if earlier:
                         ids = [*(p.id for p in earlier), sid]
                         self._repo.kv_set(ENDED_ROWS_KEY, {"rows": ids, "planned_seconds": planned})
+                        self.join_short_parts(sid)
                 self._write_checkpoint(now)
         except sqlite3.Error:
             log.exception("Could not save the session outcome")
@@ -844,6 +845,50 @@ class FocusEngine(QObject):
         if self._gen == gen:
             self._emit_tick()
         return outcome.value
+
+    def join_short_parts(self, session_id: int) -> None:
+        """Time away was taken off the session of row *session_id*, which has ended: a part that is left
+        with less than a minute goes to the part next to it. The later one's row stays, because its
+        summary may still be open."""
+        rows, planned = self._ended_rows()
+        if session_id not in rows:
+            return
+        try:
+            with self._repo.transaction():
+                parts = [s for s in map(self._repo.get_session, rows) if s is not None]
+                count = len(parts)
+                while len(parts) > 1:
+                    i = next((i for i, s in enumerate(parts) if s.focused_seconds < MIN_SAVED_FOCUS_SECONDS), None)
+                    if i is None:
+                        break
+                    last_day = i == len(parts) - 1  # it stays with the day before, any other moves to the next day
+                    pair = slice(i - 1, i + 1) if last_day else slice(i, i + 2)
+                    first, second = parts[pair]
+                    self._repo.merge_session(first.id, second.id)
+                    parts[pair] = [
+                        replace(
+                            second,
+                            started_at=(first if last_day else second).started_at,
+                            planned_seconds=first.planned_seconds,
+                            focused_seconds=first.focused_seconds + second.focused_seconds,
+                            paused_seconds=first.paused_seconds + second.paused_seconds,
+                        )
+                    ]
+                if len(parts) == count:
+                    return
+                parts[-1] = replace(parts[-1], planned_seconds=planned - sum(s.focused_seconds for s in parts[:-1]))
+                for s in parts:
+                    self._repo.update_session(
+                        s.id,
+                        started_at=s.started_at,
+                        planned_seconds=s.planned_seconds,
+                        focused_seconds=s.focused_seconds,
+                        paused_seconds=s.paused_seconds,
+                    )
+                ended = {"rows": [s.id for s in parts], "planned_seconds": planned}
+                self._repo.kv_set(ENDED_ROWS_KEY, ended if len(parts) > 1 else None)
+        except sqlite3.Error:
+            log.exception("Could not join the parts of session %s", session_id)
 
     def _drop_deleted_rows(self) -> None:
         """A part of an earlier day that the user deleted meanwhile (in Insights) is not part of the

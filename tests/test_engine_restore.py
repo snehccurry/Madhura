@@ -406,6 +406,36 @@ def test_time_taken_off_an_earlier_day_is_to_do_again(engine, fresh, repo, fake_
     assert saved(repo, rows) == [("ended_early", 600, 3600), ("completed", 3000, 3000)]
 
 
+def test_a_part_that_loses_all_its_time_goes_to_the_one_next_to_it(engine, repo, fake_clock) -> None:
+    start = fake_clock.now()
+    rows = nights(engine, fake_clock, 20, 15, 10)
+    engine.extend(5)
+    engine.finish()
+    ended = repo.get_session(rows[2]).ended_at
+
+    def remove_all(row: int) -> None:
+        repo.add_checkin(row, fake_clock.now(), "focused")
+        repo.add_capture("Call Ana", row)
+        s = repo.get_session(row)
+        repo.update_session(row, focused_seconds=0, paused_seconds=s.paused_seconds + s.focused_seconds)
+        paused = engine.whole_session(rows[2]).paused_seconds
+        engine.join_short_parts(row)
+        whole = engine.whole_session(rows[2])
+        assert (whole.started_at, whole.ended_at, whole.planned_seconds, whole.paused_seconds) == (start, ended, 3900, paused)
+
+    engine.join_short_parts(rows[1])
+    assert engine.rows_of(rows[2]) == rows  # none is short
+    morning = repo.get_session(rows[2]).started_at
+    remove_all(rows[1])  # the second day: its row goes to the third
+    assert repo.get_session(rows[1]) is None and engine.rows_of(rows[2]) == [rows[0], rows[2]]
+    assert saved(repo, [rows[0], rows[2]]) == [("ended_early", 1200, 3600), ("ended_early", 600, 2700)]
+    assert repo.get_session(rows[2]).started_at == morning
+    remove_all(rows[2])  # the last day: it stays with the day before, in the row the summary knows
+    assert repo.get_session(rows[0]) is None and engine.rows_of(rows[2]) == [rows[2]]
+    assert saved(repo, [rows[2]]) == [("ended_early", 1200, 3900)]
+    assert repo.checkin_counts(rows[2])["focused"] == 2 and {c.session_id for c in repo.open_captures()} == {rows[2]}
+
+
 def test_a_part_deleted_meanwhile_is_no_part_any_more(engine, repo, fake_clock) -> None:
     rows = nights(engine, fake_clock, 20, 0.5)
     repo.delete_session(rows[0])

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from test_shell_support import advance, shell  # noqa: F401
 
 from madhura.context import AppContext, FakeWindowController
+from madhura.services.engine import ENDED_ROWS_KEY
 from madhura.ui.overlays import session_complete as sc
 from madhura.ui.overlays.session_complete import (
     CompletionPanel,
@@ -206,6 +207,17 @@ def test_ended_early_without_checkins_or_task(active: AppContext) -> None:
 
 
 # --------------------------------------------------------------------------- sheet content
+
+
+@pytest.mark.parametrize(("today", "said"), [(59, "10 of 60 min · "), (60, "11 of 60 min, 1 of them today · ")])
+def test_less_than_a_minute_today_is_not_mentioned(active: AppContext, today: int, said: str) -> None:
+    now = active.clock.now()
+    rows = [active.repo.create_session("Write", None, None, now - timedelta(days=ago), 3600) for ago in (1, 0)]
+    for row, focused in zip(rows, (600, today), strict=True):
+        active.repo.update_session(row, focused_seconds=focused, outcome="completed", ended_at=now)
+    active.repo.kv_set(ENDED_ROWS_KEY, {"rows": rows, "planned_seconds": 3600})
+    present_session_complete(active, rows[1], "completed", False)
+    assert current_sheet(active).summary_label.text().startswith(said)
 
 
 def test_sheet_timeline_and_score(active: AppContext) -> None:

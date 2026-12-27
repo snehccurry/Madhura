@@ -420,11 +420,14 @@ def test_away_in_the_evening_and_the_next_morning_is_one_question(
     this_morning = 20 * 60 if ran_out else 485
     assert offers == [pytest.approx(30 * 60 + this_morning, abs=2)]
     assert octx.away.panel.seconds() == offers[0]
+    evening = octx.repo.get_session(sid).started_at
     octx.away.panel.remove_button.click()
-    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
-    if ran_out:
-        assert octx.repo.get_session(today).focused_seconds == pytest.approx(0, abs=2)
+    if ran_out:  # nothing is left of this morning: one row again, the one the summary asks about
+        left = octx.repo.get_session(today)
+        assert octx.repo.get_session(sid) is None and octx.repo.recent_sessions(5) == [left]
+        assert left.focused_seconds == pytest.approx(10 * 60, abs=2) and left.started_at == evening
     else:
+        assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
         assert engine.row_focused_seconds == pytest.approx(0, abs=2)
         assert engine.focused_seconds == pytest.approx(10 * 60, abs=4)
         assert engine.remaining_seconds == pytest.approx(80 * 60, abs=4)

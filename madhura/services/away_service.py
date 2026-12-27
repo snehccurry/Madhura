@@ -298,6 +298,7 @@ class AwayService(QObject):
         except sqlite3.Error:
             log.exception("Could not remove away time from session %s", session_id)
             return 0.0
+        engine.join_short_parts(row.id)
         self._recheck_habits()
         ctx.events.data_changed.emit("sessions")
         return removed
