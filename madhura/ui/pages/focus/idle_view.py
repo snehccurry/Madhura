@@ -199,6 +199,8 @@ class PlanCard(Card):
         #: Length and project the prefill put on the card: until the user changes them they follow the goal.
         self._prefill_minutes: int | None = None
         self._prefill_project = ""
+        #: The goal that left the card last, with the length and project the user had set for it.
+        self._put_aside: tuple[int, int | None, str | None] | None = None
         self._draft_title: str | None = None  # the user's own text (cursor at the end on focus)
         self._last_project: dict[str, str] = {}
         self._picked_title: str | None = None  # completer row highlighted (keyboard pick)
@@ -619,12 +621,14 @@ class PlanCard(Card):
         self.task_field.set_error(None)
         self._draft_title = None
         self._picked_title = None
+        self._put_aside = None
         if task is None:
             self._planned_task_id = None
-            self._prefill_title = None
+            self._prefill_title = ""  # nothing to do now: a goal that turns up is filled in
             self.task_field.set_text("")
             self.project_field.set_text("")
             self._set_fear(None)
+            self._prefill_minutes, self._prefill_project = self.minutes(), ""
             return
         self._planned_task_id = task.id
         self._prefill_title = task.title
@@ -654,11 +658,17 @@ class PlanCard(Card):
         self.set_minutes(minutes)
 
     def sync_prefill(self, task: PlannedTask | None) -> None:
-        """Keep an untouched prefill in step with Up next (the item was done, moved or deleted)."""
+        """Keep an untouched prefill in step with Up next (the item was done, moved or deleted). Words
+        typed into "What if I don't?" keep their goal on the card: they are only saved when it starts."""
         if self._prefill_title is None or self.task_field.text() != self._prefill_title:
             return
-        if task is not None and task.id == self._planned_task_id and task.title == self._prefill_title:
-            if not self._fear_edited and self.fear_field.text() != (task.fear or ""):
+        selected = self.task_field.line_edit.hasSelectedText()
+        if task is not None and task.id == self._planned_task_id:
+            renamed = task.title != self._prefill_title
+            if renamed:
+                self._prefill_title = task.title
+                self.task_field.set_text(task.title, select=selected)
+            if not self._fear_edited and (renamed or self.fear_field.text() != (task.fear or "")):
                 self._set_fear(task.fear)  # written on the Up next row meanwhile
             if self.minutes() == self._prefill_minutes != task.minutes:
                 self.set_minutes(task.minutes)
@@ -667,10 +677,24 @@ class PlanCard(Card):
                 self.project_field.set_text(task.project or "")
                 self._prefill_project = self.project_field.text()
             return
-        selected = self.task_field.line_edit.hasSelectedText()
+        if self._fear_edited and self.fear_field.text().strip():
+            return
+        minutes = self.minutes() if self.minutes() != self._prefill_minutes else None
+        project = self.project_field.text() if self.project_field.text() != self._prefill_project else None
+        empty = self._planned_task_id is None
+        if empty and (task is None or minutes is not None or project is not None):
+            return  # nothing new, or the user is planning something else on the empty card
+        leaving = None if empty else (self._planned_task_id, minutes, project)
+        back = self._put_aside
         self.prefill(task)
-        if task is not None and not selected:
+        if task is not None and not selected and not empty:
             self.task_field.line_edit.deselect()
+        if task is not None and back is not None and back[0] == task.id:  # its delete was undone, for example
+            if back[1] is not None:
+                self.set_minutes(back[1])
+            if back[2] is not None:
+                self.project_field.set_text(back[2])
+        self._put_aside = leaving
 
     def planned_task_id(self) -> int | None:
         """Up next task the current text is linked to (prefill), if any."""
@@ -1277,6 +1301,7 @@ class UpNextCard(Card):
         if task is None:
             return
         place = [t.id for t in repo.tasks_for_date(task.plan_date)].index(task_id)
+        skipped = task_id in repo.skipped_goals()
         index = self.list.selected_index()
         had_focus = self.list.hasFocus()
         repo.delete_task(task_id)
@@ -1291,7 +1316,7 @@ class UpNextCard(Card):
         def undo() -> None:
             with repo.transaction():
                 back = repo.restore_task(task)
-                repo.place_task(back, task.plan_date, place)
+                repo.place_task(back, task.plan_date, place, skipped=skipped)
             self._changed()
             self.refresh()
             self.list.select_id(back)
@@ -1305,16 +1330,15 @@ class UpNextCard(Card):
             return None
         today = self._ctx.today()
         order = [t.id for t in self._ctx.repo.tasks_for_date(today)]
+        place = order.index(task_id) if task_id in order else None
+        skipped = task_id in self._ctx.repo.skipped_goals()
         target = next_work_day(today, int(self._ctx.settings.get("work_days")))
         self._ctx.repo.move_tasks_to_date([task_id], target)
         self._changed()
         when = "tomorrow" if target == today + timedelta(days=1) else fmt_date_short(target)
 
         def undo() -> None:
-            repo = self._ctx.repo
-            repo.move_tasks_to_date([task_id], today)
-            present = {t.id for t in repo.tasks_for_date(today)}
-            repo.reorder_tasks([i for i in order if i in present] + [i for i in present if i not in order])
+            self._ctx.repo.place_task(task_id, today, place, skipped=skipped)
             self._changed()
 
         self._undo.push(f"Moved to {when}", lambda: None, undo)
@@ -1406,6 +1430,7 @@ class UpNextCard(Card):
         field.set_max_length(FEAR_MAX)
         field.line_edit.setAccessibleName("What if I don't?")
         field.set_text(task.fear or "")
+        opened = field.text()
         lay.addWidget(field)
         note = Caption("Shown with every check-in and nudge about this task.", content)
         lay.addWidget(note)
@@ -1418,8 +1443,11 @@ class UpNextCard(Card):
         pop = Popover(row, content, align="right", anchor_rect=row.more_button.geometry())
 
         def commit() -> None:
-            self._ctx.repo.update_task(task_id, fear=field.text())
+            text = field.text()
             pop.dismiss()
+            if text == opened:
+                return  # nothing typed: words saved meanwhile (by an AI app, say) stay
+            self._ctx.repo.update_task(task_id, fear=text)
             self._changed()
             self.refresh()
 

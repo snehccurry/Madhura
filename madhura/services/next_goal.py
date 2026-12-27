@@ -1,42 +1,67 @@
-"""Which goal to offer next: one answer for nudges, the break view and "Session complete"."""
+"""Which goal to offer next: one answer for the plan card, the Plan page, "Session complete", the
+break view and nudges.
+
+It is **the first unfinished goal of today**, except that
+
+* goals that were **skipped** are passed over: they stood above a goal while a block on it ran and was
+  completed. Moving a skipped goal, giving it another time or working on it makes it count again
+  (``Repository.skipped_goals``); a goal added or moved to the top was never skipped. When only
+  skipped goals are left, the first of them is next;
+* the goal **just finished** is left out in its summary, and everywhere else until that summary is
+  answered: "Mark done" is ticked there, so it most likely is. Left unticked, it needs another block
+  and is offered again;
+* while a session runs, its goal is left out and those above it count as skipped: what comes after?
+
+The order itself is :func:`madhura.core.chain.next_goal`.
+"""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from madhura.core import chain
-from madhura.core.days import logical_date
 from madhura.core.models import Outcome, PlannedTask, Session
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
 
-__all__ = ["next_goal"]
+__all__ = ["SUMMARY_KEY", "next_goal"]
 
 log = logging.getLogger(__name__)
 
+#: kv: the session whose summary waits for an answer (``overlays.session_complete.PENDING_KEY``).
+SUMMARY_KEY = "pending_complete"
 
-def next_goal(ctx: AppContext, session: Session | None = None) -> PlannedTask | None:
-    """The goal that follows the one just finished in today's chain, else the first unfinished one.
 
-    *session* is the session that has just ended; None looks at the last one. A last session only
-    counts when it was completed today: after one that was ended early its goal is still the next.
-    """
-    today = ctx.today()
+def next_goal(
+    ctx: AppContext, session: Session | None = None, among: Iterable[PlannedTask] | None = None
+) -> PlannedTask | None:
+    """The goal to do next (see the module docstring), or None. *session* is the one whose summary
+    asks; with *among* (the goals with one person) only those are looked at."""
+    repo, engine = ctx.repo, ctx.engine
     try:
-        goals = ctx.repo.tasks_for_date(today)
-        if session is None:
-            latest = ctx.repo.recent_sessions(1, include_abandoned=False)
-            last = latest[0] if latest else None
-            if (
-                last is not None
-                and str(last.outcome) == Outcome.COMPLETED.value
-                and logical_date(last.started_at, ctx.day_start_hour()) == today
-            ):
-                session = last
+        goals = repo.tasks_for_date(ctx.today())
+        skipped = repo.skipped_goals()
+        if session is not None:
+            busy = session.planned_task_id
+        elif engine.is_active:
+            busy = engine.planned_task_id
+        else:
+            busy = _just_completed(ctx)
     except sqlite3.Error:
         log.exception("Could not read today's goals")
         return None
-    return chain.next_goal(goals, session.planned_task_id if session is not None else None)
+    if among is not None:
+        ids = {g.id for g in among}
+        goals = [g for g in goals if g.id in ids]
+    return chain.next_goal(goals, skipped, busy)
+
+
+def _just_completed(ctx: AppContext) -> int | None:
+    """The goal of the completed block whose summary hasn't been answered yet."""
+    waiting = ctx.repo.kv_get(SUMMARY_KEY)
+    session = ctx.repo.get_session(waiting) if type(waiting) is int else None
+    return session.planned_task_id if session is not None and session.outcome == Outcome.COMPLETED else None

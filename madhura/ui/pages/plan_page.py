@@ -673,12 +673,10 @@ class PlanPage(PageScroll):
         self._goals = {g.id: g for goals in self._days.values() for g in goals} | {g.id: g for g in loose}
 
     def _next_today(self) -> PlannedTask | None:
-        """The goal every other place offers too (:func:`next_goal`). While a session runs the one
-        after it, and with the person filter the first one with that person."""
-        goals, engine = self.goals_of(self.today()), self._ctx.engine
-        if goals and self._person is None and not engine.is_active:
-            return next_goal(self._ctx)
-        return chain.next_goal(goals, engine.planned_task_id if engine.is_active else None)
+        """The goal every other place offers too (:func:`next_goal`); with the person filter the one
+        of that person's goals."""
+        goals = self.goals_of(self.today())
+        return next_goal(self._ctx, among=goals) if goals else None
 
     def refresh(self) -> None:
         """Read the goals again and update the rows in place."""
@@ -1230,11 +1228,12 @@ class PlanPage(PageScroll):
         """What puts *goal* back where it is now."""
         ids = [g.id for g in self._ctx.repo.tasks_for_date(goal.plan_date)]
         index = ids.index(goal.id) if goal.id in ids else None
+        skipped = goal.id in self._ctx.repo.skipped_goals()
 
         def back() -> None:
             if self._ctx.repo.closed:
                 return
-            self._ctx.repo.place_task(goal.id, goal.plan_date, index)
+            self._ctx.repo.place_task(goal.id, goal.plan_date, index, skipped=skipped)
             self._changed()
             self.chain.select(("goal", goal.id) if ("goal", goal.id) in self.chain.stops() else None)
 
@@ -1375,7 +1374,7 @@ class PlanPage(PageScroll):
             near = stops[i + 1] if i + 1 < len(stops) and stops[i + 1][0] == "goal" else stops[i - 1] if i else None
             after = near
         ids = [g.id for g in repo.tasks_for_date(goal.plan_date)]
-        index = ids.index(goal.id)
+        index, skipped = ids.index(goal.id), goal.id in repo.skipped_goals()
         repo.delete_task(goal.id)
         self._changed()
         if after is not None:
@@ -1386,7 +1385,7 @@ class PlanPage(PageScroll):
                 return
             with repo.transaction():
                 back = repo.restore_task(goal)
-                repo.place_task(back, goal.plan_date, index)
+                repo.place_task(back, goal.plan_date, index, skipped=skipped)
             self._changed()
             self.chain.select(("goal", back) if ("goal", back) in self.chain.stops() else None)
 

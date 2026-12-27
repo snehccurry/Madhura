@@ -50,6 +50,7 @@ class InlineBanner(QWidget):
         self._tone = tone if tone in BANNER_TONES else "info"
         self._icon = icon
         self._action_buttons: list[LinkButton] = []
+        self._callbacks: list[Callable[[], object]] = []
         self._stacked = False
         grid = QGridLayout(self)
         grid.setContentsMargins(42, 10, 10, 10)
@@ -137,14 +138,19 @@ class InlineBanner(QWidget):
         self._close.setVisible(on)
 
     def set_actions(self, actions: Sequence[Action]) -> None:
-        """Replace the inline actions."""
-        for b in self._action_buttons:
+        """Replace the inline actions. Buttons that stay are only renamed, so the one with the
+        keyboard focus keeps it."""
+        self._callbacks = [cb for _label, cb in actions]
+        for b in self._action_buttons[len(actions) :]:
             self._actions_box.removeWidget(b)
             b.deleteLater()
-        self._action_buttons = []
-        for i, (label, cb) in enumerate(actions):
+        del self._action_buttons[len(actions) :]
+        for i, (label, _cb) in enumerate(actions):
+            if i < len(self._action_buttons):
+                self._action_buttons[i].setText(label)
+                continue
             btn = LinkButton(label, self, tone="accent" if i == 0 else "muted", weight=600)
-            btn.clicked.connect(lambda _c=False, lab=label, fn=cb: self._run(lab, fn))
+            btn.clicked.connect(lambda _c=False, n=i: self._run(n))
             self._actions_box.addWidget(btn)
             self._action_buttons.append(btn)
         self._actions.setVisible(bool(self._action_buttons))
@@ -159,9 +165,10 @@ class InlineBanner(QWidget):
         self.hide()
         self.dismissed.emit()
 
-    def _run(self, label: str, fn: Callable[[], object]) -> None:
-        self.actionTriggered.emit(label)
-        fn()
+    def _run(self, index: int) -> None:
+        run = self._callbacks[index]
+        self.actionTriggered.emit(self._action_buttons[index].text())
+        run()
 
     # ------------------------------------------------------------------ paint
     def _colors(self) -> tuple[QColor, QColor, QColor]:

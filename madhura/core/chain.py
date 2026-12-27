@@ -10,11 +10,15 @@ So a goal with a time can only be placed between its earlier and its later neigh
 other place, it takes the nearest one that keeps the times in order (:func:`slot`). A goal without a
 time goes exactly where it is dropped. :func:`order` applies the same rule to rows that were stored
 in some other order (added from Up next, moved from another day, or the day start changed).
+
+A second rule decides what comes next (:func:`next_goal`): the first unfinished goal, passing over
+goals that were *skipped*. A goal is skipped when a focus block runs on one below it
+(:func:`open_above`) and is completed, until it is moved or worked on (``Repository.skipped_goals``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import date, datetime, time, timedelta
 
 from madhura.core.models import PlannedTask
@@ -25,6 +29,7 @@ __all__ = [
     "day_minute",
     "due_at",
     "next_goal",
+    "open_above",
     "order",
     "place_above",
     "planned_minutes",
@@ -121,15 +126,14 @@ def planned_minutes(goals: Iterable[PlannedTask]) -> int:
     return sum(max(0, int(g.minutes)) for g in goals)
 
 
-def next_goal(goals: Sequence[PlannedTask], after_id: int | None = None) -> PlannedTask | None:
-    """The goal to do next: the first unfinished one after *after_id* in the chain, else the first
-    unfinished one."""
-    open_goals = [g for g in goals if not g.done and g.id != after_id]
-    if after_id is not None:
-        ids = [g.id for g in goals]
-        if after_id in ids:
-            later = {g.id for g in goals[ids.index(after_id) + 1 :]}
-            for goal in open_goals:
-                if goal.id in later:
-                    return goal
-    return open_goals[0] if open_goals else None
+def open_above(goals: Sequence[PlannedTask], goal_id: int | None) -> set[int]:
+    """The unfinished goals above *goal_id*: those the user skips by working on it."""
+    ids = [g.id for g in goals]
+    return {g.id for g in goals[: ids.index(goal_id)] if not g.done} if goal_id in ids else set()
+
+
+def next_goal(goals: Sequence[PlannedTask], skipped: Collection[int] = (), busy_id: int | None = None) -> PlannedTask | None:
+    """The goal to do next: the first unfinished one that is not in *skipped*, else the first
+    unfinished one. *busy_id* is a goal that is being worked on, or was a moment ago: never that one."""
+    left = [g for g in goals if not g.done and g.id != busy_id]
+    return next((g for g in left if g.id not in skipped), left[0] if left else None)

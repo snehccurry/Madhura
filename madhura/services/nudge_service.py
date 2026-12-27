@@ -303,8 +303,7 @@ class NudgeService(QObject):
 
     # ================================================================== primary action
     def first_task(self) -> PlannedTask | None:
-        """The goal to offer: the one that follows the goal completed last, else the first
-        unfinished one of the logical day (see :func:`~madhura.services.next_goal.next_goal`)."""
+        """The goal to offer, the same as everywhere: :func:`~madhura.services.next_goal.next_goal`."""
         return next_goal(self._ctx)
 
     def last_session(self) -> Session | None:

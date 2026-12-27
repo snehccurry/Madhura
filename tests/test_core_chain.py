@@ -112,14 +112,27 @@ def test_planned_minutes_counts_everything() -> None:
     assert chain.planned_minutes([goal(1, None, 25), goal(2, None, 50, done=True)]) == 75
 
 
-def test_next_goal_follows_the_chain_then_starts_over() -> None:
+def test_next_goal_is_the_first_one_that_was_not_skipped() -> None:
     day = [goal(1), goal(2, done=True), goal(3), goal(4)]
     assert chain.next_goal(day).id == 1  # type: ignore[union-attr]
-    assert chain.next_goal(day, after_id=1).id == 3  # type: ignore[union-attr]
-    assert chain.next_goal(day, after_id=4).id == 1  # type: ignore[union-attr]
-    assert chain.next_goal(day, after_id=99).id == 1  # type: ignore[union-attr]
+    assert chain.next_goal(day, {1}).id == 3  # type: ignore[union-attr]
+    assert chain.next_goal(day, {1, 3, 4}).id == 1  # type: ignore[union-attr]  # only skipped ones are left
+    assert chain.next_goal(day, {99}).id == 1  # type: ignore[union-attr]
     assert chain.next_goal([goal(1, done=True)]) is None
-    assert chain.next_goal([goal(1)], after_id=1) is None
+
+
+def test_next_goal_is_never_the_one_being_worked_on() -> None:
+    day = [goal(1), goal(2), goal(3)]
+    assert chain.next_goal(day, busy_id=1).id == 2  # type: ignore[union-attr]
+    assert chain.next_goal(day, {1}, busy_id=2).id == 3  # type: ignore[union-attr]
+    assert chain.next_goal(day, {1}, busy_id=1).id == 2  # type: ignore[union-attr]
+    assert chain.next_goal([goal(1)], busy_id=1) is None
+
+
+def test_open_above_are_the_unfinished_goals_higher_up() -> None:
+    day = [goal(1), goal(2, done=True), goal(3), goal(4)]
+    assert chain.open_above(day, 4) == {1, 3} and chain.open_above(day, 1) == set()
+    assert chain.open_above(day, 99) == set() and chain.open_above(day, None) == set()
 
 
 # --------------------------------------------------------------------------- one typed line
@@ -201,6 +214,13 @@ def test_people_already_in_use_are_recognised() -> None:
         ("Dinner @Sam!", "Dinner", "Sam"),
         ("Dinner @O'Neil", "Dinner", "O'Neil"),
         ("Go to @Riya's", "Go to Riya's", "Riya"),
+        ("@Riya lunch 13:00", "lunch", "Riya"),
+        ("13:00 @riya sen lunch", "lunch", "Riya Sen"),
+        ("@Riya send the invoice", "send the invoice", "Riya"),
+        ("@Riya's birthday", "Riya's birthday", "Riya"),
+        ("@Riya, then Sam", "Riya, then Sam", "Riya"),
+        ("@Riya and Sam lunch", "Riya and Sam lunch", "Riya"),
+        ("@Riya & Sam lunch", "Riya & Sam lunch", "Riya"),
     ],
 )
 def test_a_name_inside_a_sentence_leaves_the_sentence_whole(text: str, title: str, person: str) -> None:

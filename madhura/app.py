@@ -268,9 +268,20 @@ def create_context(
 def create_main_window(ctx: AppContext) -> MainWindow:
     """Create the main window (not shown) and set ``ctx.window``."""
     from madhura.ui.main_window import MainWindow
+    from madhura.ui.overlays.session_complete import SessionCompleteSheet
 
     window = MainWindow(ctx)
     ctx.window = window
+    events = ctx.events
+
+    def on_sheet_closed(sheet: object) -> None:
+        # A completed block whose goal wasn't marked done: nothing is written, but the goal can be
+        # the next one again (services/next_goal.py).
+        if isinstance(sheet, SessionCompleteSheet) and sheet.outcome == "completed":
+            if sheet.mark_done is not None and not sheet.mark_done.isChecked():
+                events.data_changed.emit("tasks")
+
+    window.sheet_host.sheetClosed.connect(on_sheet_closed)
     return window
 
 
