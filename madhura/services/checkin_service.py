@@ -137,7 +137,7 @@ class CheckInService(QObject):
         self._miss_pause_sid: int | None = None
         self._defer_timer = QTimer(self)
         self._defer_timer.setInterval(DEFER_RETEST_MS)
-        self._defer_timer.timeout.connect(self.evaluate)
+        self._defer_timer.timeout.connect(self._retest)
 
         engine = ctx.engine
         engine.session_started.connect(self._on_session_started)
@@ -145,6 +145,7 @@ class CheckInService(QObject):
         engine.tick.connect(self.evaluate)
         engine.away_detected.connect(lambda _gap: self.reanchor())
         engine.gap_skipped.connect(lambda _gap: self._on_gap_skipped())
+        engine.session_split.connect(lambda _sid: self._on_gap_skipped())
         s.changed.connect(self._on_setting)
         ctx.attention.changed.connect(self._on_attention)
         if engine.is_active and engine.session_id is not None:
@@ -660,4 +661,11 @@ class CheckInService(QObject):
 
     def _on_attention(self, state: str) -> None:
         if self._deferred and not holds_nudges(str(state), self._keep_asking()):
+            self._retest()
+
+    def _retest(self) -> None:
+        """Look at a deferred check-in again. Waking up can reach this before the engine's own timer:
+        let the engine leave the sleep out first, or it would be asked and closed at once."""
+        self._ctx.engine.poll()
+        if self._deferred:
             self.evaluate()
