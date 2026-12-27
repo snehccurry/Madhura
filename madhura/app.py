@@ -430,6 +430,10 @@ def flush_data(ctx: AppContext) -> None:
             log.exception("Flushing toasts failed")
     if not ctx.repo.closed:
         try:
+            _save_typed_words(window)
+        except Exception:  # noqa: BLE001 - feature code; keep flushing the rest
+            log.exception("Saving the words typed under What if I don't? failed")
+        try:
             # Notes typed in an open "Session complete" sheet; the sheet itself comes back on
             # the next launch (kv pending_complete) for "Mark done" to be confirmed.
             from madhura.ui.overlays.session_complete import save_open_sheets
@@ -443,6 +447,17 @@ def flush_data(ctx: AppContext) -> None:
             ctx.engine.checkpoint(clean=True)
         except sqlite3.Error:
             log.exception("Engine checkpoint failed")
+
+
+def _save_typed_words(window: Any) -> None:
+    """What the user typed under "What if I don't?" and hasn't saved: on the Focus page and in an open goal form."""
+    focus, host = getattr(window, "pages", {}).get("focus"), getattr(window, "sheet_host", None)
+    if focus is not None:
+        focus.flush_pending()
+    for sheet in (host.current(), *host.queued()) if host is not None else ():
+        keep = getattr(sheet, "keep_words", None)
+        if callable(keep):
+            keep()
 
 
 def shutdown(ctx: AppContext) -> None:

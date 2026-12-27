@@ -17,6 +17,7 @@ it is shown again. Everything "today" uses ``ctx.today()`` (logical day).
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
@@ -49,7 +50,14 @@ from madhura.core.timefmt import (
 from madhura.services.next_goal import next_goal
 from madhura.ui import fonts, icons, theme
 from madhura.ui.overlays.wrap_up import next_day_word
-from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
+from madhura.ui.pages.focus._idle_helpers import (
+    UNSAVED_WORDS_KEY,
+    UndoQueue,
+    goal_streak,
+    save_words,
+    session_caption,
+    today_sessions,
+)
 from madhura.ui.widgets._common import elide, plain_tip
 from madhura.ui.widgets.banner import InlineBanner
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
@@ -64,6 +72,7 @@ from madhura.ui.widgets.menu import Menu
 from madhura.ui.widgets.page import PageScroll
 from madhura.ui.widgets.popover import Popover
 from madhura.ui.widgets.progress_ring import ProgressRing
+from madhura.ui.widgets.toast import WORDS
 
 try:
     from shiboken6 import isValid as _is_valid
@@ -185,6 +194,10 @@ class PlanCard(Card):
     live "Ends at 14:35 · check-ins every 7 min". Enter in the task (or project) field, Lock in or
     Ctrl+Enter (via :meth:`start`) starts the session. "Not a focus block?" opens break chips.
     Emits ``started(session_id)`` after a successful start.
+
+    What the user types under "What if I don't?" is never lost: it goes to the goal on the card as soon
+    as the focus leaves the card, or the card gives way to something else (:meth:`save_words`). Without
+    a goal it stays on the card until a block starts from there. Only Esc throws it away.
     """
 
     started = Signal(int)
@@ -195,7 +208,8 @@ class PlanCard(Card):
         self._presets: list[int] = []
         self._custom_minutes: int | None = None
         self._planned_task_id: int | None = None
-        self._prefill_title: str | None = None
+        #: The title the card was filled with ("" = it is empty and takes the next goal), None = the user's own.
+        self._prefill_title: str | None = ""
         #: Length and project the prefill put on the card: until the user changes them they follow the goal.
         self._prefill_minutes: int | None = None
         self._prefill_project = ""
@@ -248,7 +262,8 @@ class PlanCard(Card):
         self.fear_field.set_max_length(FEAR_MAX)
         self.fear_field.returnPressed.connect(self.start)
         self.fear_field.textEdited.connect(self._on_fear_edited)
-        self._fear_edited = False
+        self.fear_field.line_edit.installEventFilter(self)
+        self._fear_edited = False  # typed, and not saved to a goal yet
         self._fear_title = ""  # the title a filled-in (not typed) fear belongs to
 
         self.lock_in = Button("Lock in", "primary", icon="play", size="lg", parent=self)
@@ -294,6 +309,11 @@ class PlanCard(Card):
         self._place_controls(True)
         self._sync_project_dot()
         self.refresh()
+        self._prefill_minutes = self.minutes()
+        self._load_words()
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.focusChanged.connect(self._on_focus_changed)
 
     # ------------------------------------------------------------------ construction helpers
 
@@ -391,6 +411,12 @@ class PlanCard(Card):
         self.refresh()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if obj is self.fear_field.line_edit and self._fear_edited:
+            if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent) and event.key() == Qt.Key.Key_Escape:
+                goal = self._goal_on_card()
+                self._set_fear(goal.fear if goal is not None else None)
+                self._keep_words()
+                return True
         if obj is self.duration and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             nav = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End)
             if event.key() in nav:
@@ -518,6 +544,66 @@ class PlanCard(Card):
         self._fear_title = self.task_field.text().strip().casefold()
         self.fear_field.set_text(text or "")
 
+    def _goal_on_card(self) -> PlannedTask | None:
+        """The goal that the words on the card are about: the one it was filled with, finished or not,
+        or else one of today with the title the user typed. None when that goal is gone."""
+        title = self.task_field.text().strip()
+        if self._planned_task_id is not None and title == (self._prefill_title or "").strip():
+            return self._ctx.repo.get_task(self._planned_task_id)
+        return self._linked_task(title) if title else None
+
+    def holds_words(self) -> bool:
+        """True while the card holds words of the user's own that have not been saved to a goal."""
+        return self._fear_edited and bool(self.fear_field.text().strip())
+
+    def save_words(self) -> None:
+        """Save the words typed on the card to its goal. They stay on the card when it has none, or when
+        only its title matches and that goal has words the user hasn't seen here."""
+        if self._ctx.repo.closed:
+            return
+        typed = self._fear_edited
+        try:
+            goal = self._goal_on_card() if typed else None
+            if goal is not None and (goal.id == self._planned_task_id or not goal.fear):
+                self._fear_edited, self._fear_title = False, self.task_field.text().strip().casefold()
+                save_words(self._ctx, goal.id, self.fear_field.text())  # can bring the next goal
+            self._keep_words()
+        except sqlite3.Error:  # this runs while a session starts: that goes on
+            log.exception("Could not save the words on the plan card")
+            self._fear_edited = typed
+
+    def _keep_words(self) -> None:
+        """Remember words that stay on the card, so they are there again at the next start."""
+        kept = None
+        if self.holds_words():
+            kept = {
+                "title": self.task_field.text().strip(),
+                "words": self.fear_field.text(),
+                "minutes": self.minutes(),
+                "project": self.project_field.text(),
+            }
+        if kept != self._ctx.repo.kv_get(UNSAVED_WORDS_KEY):
+            self._ctx.repo.kv_set(UNSAVED_WORDS_KEY, kept)
+
+    def _load_words(self) -> None:
+        kept = self._ctx.repo.kv_get(UNSAVED_WORDS_KEY)
+        if not isinstance(kept, dict) or not kept.get("words"):
+            return
+        title = str(kept.get("title") or "")
+        self._prefill_title = None if title else ""
+        self.task_field.set_text(title)
+        self.project_field.set_text(str(kept.get("project") or ""))
+        self.fear_field.set_text(str(kept["words"]))
+        self._fear_edited = True
+        if type(kept.get("minutes")) is int:
+            self.set_minutes(kept["minutes"])
+
+    def _on_focus_changed(self, _old: QWidget | None, new: QWidget | None) -> None:
+        # Not while the user is still busy here: the words can be for the title typed next. Without a
+        # focus widget the window isn't active: they aren't done yet either.
+        if self._fear_edited and new is not None and not self.isAncestorOf(new):
+            self.save_words()
+
     def _on_title_completed(self, title: str) -> None:
         self._picked_title = None
         if self._ctx.engine.is_active:
@@ -643,23 +729,28 @@ class PlanCard(Card):
 
         Not a prefill: Up next changes never replace it, and focusing the field puts the cursor
         at the end (typing continues the text). Starting links it to an Up next task with the
-        same title, like any typed title; that task's project is shown.
+        same title, like any typed title; that task's project is shown. Words that are still on the
+        card stay; they are not about a goal, so a goal chosen for the next block just waits in Up next.
         """
         title = title.strip()
+        words = self.holds_words()
+        task = self._linked_task(title) if title else None
+        if words and task is not None:
+            return
         self.task_field.set_error(None)
         self._planned_task_id = None
         self._prefill_title = None
         self._draft_title = title
         self._picked_title = None
         self.task_field.set_text(title)
-        task = self._linked_task(title) if title else None
         self.project_field.set_text((task.project or "") if task is not None else "")
-        self._set_fear(task.fear if task is not None else None)
+        if not words:
+            self._set_fear(task.fear if task is not None else None)
         self.set_minutes(minutes)
 
     def sync_prefill(self, task: PlannedTask | None) -> None:
         """Keep an untouched prefill in step with Up next (the item was done, moved or deleted). Words
-        typed into "What if I don't?" keep their goal on the card: they are only saved when it starts."""
+        typed for the goal that leaves are saved to it first; if it was deleted, the card stays as it is."""
         if self._prefill_title is None or self.task_field.text() != self._prefill_title:
             return
         selected = self.task_field.line_edit.hasSelectedText()
@@ -677,7 +768,18 @@ class PlanCard(Card):
                 self.project_field.set_text(task.project or "")
                 self._prefill_project = self.project_field.text()
             return
-        if self._fear_edited and self.fear_field.text().strip():
+        if self._fear_edited:
+            goal, edit = self._goal_on_card(), self.fear_field.line_edit
+            typing = edit.window().focusWidget() is edit
+            if typing and (goal is None or not goal.done and goal.plan_date == self._ctx.today()):
+                return  # in the middle of a sentence: the card goes on when the focus leaves it
+            self.save_words()
+            if self.holds_words():
+                return
+            self._fear_edited = False
+            self.sync_prefill(task)
+            if typing:
+                self.focus_task()  # the words field is about the next goal now
             return
         minutes = self.minutes() if self.minutes() != self._prefill_minutes else None
         project = self.project_field.text() if self.project_field.text() != self._prefill_project else None
@@ -728,15 +830,18 @@ class PlanCard(Card):
             # Return on a completer row starts *before* the completer's ``activated`` fills the
             # project (a mouse pick fills it first): apply the past task's project here too.
             project = self._picked_project(title)
-        fear = self.fear()
+        fear, typed = self.fear(), self._fear_edited
+        self._fear_edited = False  # this session gets them: nothing left to save when the card gives way to it
         sid = engine.start(
             title, self.minutes(), project, planned_task_id=task.id if task is not None else None, fear=fear
         )
         if sid is None:
+            self._fear_edited = typed
             return None
-        if task is not None and self._fear_edited and clean_fear(fear) != task.fear:
+        if task is not None and typed and clean_fear(fear) != task.fear:
             self._ctx.repo.update_task(task.id, fear=fear)  # the task keeps what was written here
         self._set_fear(None)
+        self._keep_words()
         self._planned_task_id = None
         self._prefill_title = None
         self._draft_title = None
@@ -985,10 +1090,6 @@ class _TaskList(QWidget):
             else:
                 row.set_task(task)
             rows.append(row)
-        for row in known.values():
-            self._layout.removeWidget(row)
-            row.hide()
-            row.deleteLater()
         if not _same_widgets(rows, self.rows):
             while self._layout.count():
                 self._layout.takeAt(0)
@@ -998,6 +1099,10 @@ class _TaskList(QWidget):
                 self._layout.addWidget(row)
                 row.show()
         self.rows = rows
+        for row in known.values():  # last: a popover on a row closes with it and saves, which refreshes again
+            self._layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
         ids = [r.task.id for r in rows]
         if self._selected_id not in ids:
             self._selected_id = None
@@ -1415,7 +1520,8 @@ class UpNextCard(Card):
         return menu
 
     def edit_fear(self, task_id: int) -> Popover | None:
-        """Ask for (or change) the user's own "What if I don't?" of a task in a small popover."""
+        """Ask for (or change) the user's own "What if I don't?" of a task in a small popover. What was
+        typed is saved however it closes; only Esc throws it away."""
         row = self.row_for(task_id)
         task = self._task(task_id)
         if row is None or task is None:
@@ -1443,25 +1549,28 @@ class UpNextCard(Card):
         pop = Popover(row, content, align="right", anchor_rect=row.more_button.geometry())
 
         def commit() -> None:
+            self._fear_popover = self._fear_editor = None
             text = field.text()
-            pop.dismiss()
-            if text == opened:
-                return  # nothing typed: words saved meanwhile (by an AI app, say) stay
-            self._ctx.repo.update_task(task_id, fear=text)
-            self._changed()
-            self.refresh()
+            if pop.cancelled or text == opened or self._ctx.repo.closed:
+                return  # when nothing was typed, words saved meanwhile (by an AI app, say) stay
+            if save_words(self._ctx, task_id, text):
+                self.refresh()
+            elif clean_fear(text):
+                self._ctx.events.toast.emit(f"{_quote(task.title)} was deleted. You had written: “{clean_fear(text)}”", WORDS)
 
-        save.clicked.connect(commit)
-        field.returnPressed.connect(commit)
+        save.clicked.connect(pop.dismiss)
+        field.returnPressed.connect(pop.dismiss)
         pop.closed.connect(pop.deleteLater)
         self._fear_popover, self._fear_editor = pop, field
-        pop.closed.connect(self._on_fear_closed)
+        pop.closed.connect(commit)
         pop.open()
         field.line_edit.setFocus(Qt.FocusReason.PopupFocusReason)
         return pop
 
-    def _on_fear_closed(self) -> None:
-        self._fear_popover = self._fear_editor = None
+    def close_fear(self) -> None:
+        """Close the "What if I don't?" popover, which saves what was typed."""
+        if self._fear_popover is not None:
+            self._fear_popover.dismiss()
 
     def fear_editor(self) -> TextField | None:
         """The text field of the open "What if I don't?" popover (tests)."""
@@ -2096,6 +2205,14 @@ class IdleView(PageScroll):
     def hideEvent(self, event: Any) -> None:  # noqa: N802
         super().hideEvent(event)
         self._minute_timer.stop()
+        self.leave()
+
+    def leave(self) -> None:
+        """The view gives way to a session, a break or another page, or Madhura quits: popovers close and
+        what was typed under "What if I don't?" is saved."""
+        self.up_next.close_fear()
+        self.plan_card.close_popovers()
+        self.plan_card.save_words()
 
     def on_shown(self) -> None:
         """Called when the Focus page is shown: refresh what changed while hidden."""
@@ -2365,7 +2482,8 @@ class IdleView(PageScroll):
     # ------------------------------------------------------------------ flows
 
     def on_returned_to_idle(self, draft: tuple[str, int] | None = None) -> None:
-        """A session/break ended: prefill the plan card with the next goal (else clear it).
+        """A session/break ended: prefill the plan card with the next goal (else clear it), unless it
+        still holds words without a goal.
 
         *draft* — (title, minutes) the user typed into the break's "Next block" — is kept
         instead (see :meth:`PlanCard.set_draft`).
@@ -2376,7 +2494,7 @@ class IdleView(PageScroll):
             self._dirty.discard("upnext")
         if draft is not None:
             self.plan_card.set_draft(*draft)
-        else:
+        elif not self.plan_card.holds_words():
             self.plan_card.prefill(next_goal(self._ctx))
 
     def open_wrap_up(self) -> None:
@@ -2386,5 +2504,6 @@ class IdleView(PageScroll):
         open_wrap_up(self._ctx, show_main=False)
 
     def flush_pending(self) -> None:
-        """Commit pending undo actions now."""
+        """Commit pending undo actions and typed words now (quit, logoff)."""
         self.undo.flush()
+        self.leave()

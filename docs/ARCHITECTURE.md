@@ -373,6 +373,13 @@ other modes, so it never fires while you present, are away, or outside your work
 path invents, suggests or changes a text: a session only reuses the words written for the same
 goal or title (`repo.fear_for_title`).
 
+What the user types on the Focus page is never lost. Words typed for a goal are saved to it as soon as
+the focus leaves the plan card, the *Up next* field closes, or the page gives way to a session, a break
+or another page (`IdleView.leave()`), whatever started it; a session that has just started on that goal
+gets them too. Only <kbd>Esc</kbd> throws them away. Words without a goal stay on the plan card until a
+block starts from there, also over a restart (kv `plan_card_words`). `flush_data()` does the same when
+Madhura quits, and for an open goal form.
+
 ## The connector (Claude, Codex)
 
 ```mermaid

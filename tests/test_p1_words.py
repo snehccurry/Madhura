@@ -1,0 +1,476 @@
+"""What the user typed under "What if I don't?" is never lost [P1]: whatever starts a session or a break,
+whatever happens to the goal meanwhile, on a page switch and when Madhura quits."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from test_connector import Caller
+from test_p1_support import TODAY, advance, choose, focus, key, no_summary, page_of, pump, show, win_of  # noqa: F401
+from test_shell_support import dispose_shell, make_shell
+
+from madhura.context import AppContext
+from madhura.ui.overlays.goal_reminder_popup import GoalReminderPopup
+from madhura.ui.overlays.nudge_popup import NudgePopup
+from madhura.ui.overlays.session_complete import CompletionPanel
+from madhura.ui.overlays.strict_nudge import StrictNudgeOverlay
+from madhura.ui.pages.focus.idle_view import PlanCard, UpNextCard
+
+WORDS = "The client leaves"
+NEXT = TODAY + timedelta(days=1)
+
+
+def _card(ctx: AppContext) -> PlanCard:
+    return page_of(ctx).idle_view.plan_card
+
+
+def _up(ctx: AppContext) -> UpNextCard:
+    return page_of(ctx).idle_view.up_next
+
+
+def _add(ctx: AppContext, title: str, **fields: Any) -> int:
+    goal = ctx.repo.add_task(title, 25, plan_date=TODAY, **fields)
+    ctx.events.data_changed.emit("tasks")
+    return goal
+
+
+def _fear(ctx: AppContext, goal_id: int) -> str | None:
+    goal = ctx.repo.get_task(goal_id)
+    assert goal is not None
+    return goal.fear
+
+
+def _type_words(ctx: AppContext, words: str = WORDS) -> None:
+    """Click into the words field of the plan card and type *words* over what is there."""
+    edit = _card(ctx).fear_field.line_edit
+    QTest.mouseClick(edit, Qt.MouseButton.LeftButton)
+    assert edit.hasFocus()
+    edit.selectAll()
+    QTest.keyClicks(edit, words)
+    assert edit.text() == words
+
+
+def _shortcut(ctx: AppContext, keys: str) -> None:
+    next(sc for sc in win_of(ctx).shortcuts() if sc.key().toString() == keys).activated.emit()
+    pump()
+
+
+def _back_to_idle(ctx: AppContext) -> None:
+    """The session or break runs for a while and ends."""
+    advance(ctx, 120)
+    if ctx.engine.is_active:
+        ctx.engine.finish()
+    else:
+        ctx.engine.skip_break()
+    pump()
+    assert str(ctx.engine.state) == "idle" and page_of(ctx).is_idle_shown()
+
+
+# =========================================================================== every way to start
+
+
+def _ai(ctx: AppContext, tool: str, **args: Any) -> None:
+    ctx.settings.update(connector_enabled=True)
+    Caller(ctx)(tool, **args)
+
+
+def _break_picker(ctx: AppContext) -> None:
+    QTest.mouseClick(_card(ctx).not_focus_link, Qt.MouseButton.LeftButton)
+    picker = _card(ctx).break_picker()
+    assert picker is not None
+    QTest.mouseClick(picker[2], Qt.MouseButton.LeftButton)
+
+
+def _row_enter(ctx: AppContext, goal_id: int) -> None:
+    QTest.mouseClick(_up(ctx).row_for(goal_id), Qt.MouseButton.LeftButton, pos=QPoint(120, 20))
+    key(_up(ctx).list, Qt.Key.Key_Return)
+
+
+def _banner(ctx: AppContext) -> Any:
+    view = page_of(ctx).idle_view
+    view.set_nudge_banner(True)
+    return view
+
+
+def _plan(ctx: AppContext, goal_id: int) -> None:
+    _shortcut(ctx, "Ctrl+2")
+    page: Any = win_of(ctx).pages["plan"]
+    page.chain.setFocus()
+    page.chain.select(("goal", goal_id))
+    key(page.chain, Qt.Key.Key_S)
+
+
+def _reminder(ctx: AppContext, goal_id: int) -> None:
+    assert ctx.goal_reminders is not None
+    ctx.goal_reminders.start(goal_id)
+
+
+def _strict(ctx: AppContext, act: Callable[[Any], object]) -> None:
+    ctx.settings.update(nudge_mode="strict")
+    act(ctx.nudges)
+
+
+def _panel(ctx: AppContext, act: str) -> None:
+    """The panel of the block before, still open in a corner of the screen."""
+    session = ctx.repo.recent_sessions(1)[0]
+    getattr(CompletionPanel(ctx, session.id), act)()
+
+
+#: Every way a session can start, given the goal on the plan card and another one.
+SESSIONS: dict[str, Callable[[AppContext, int, int], object]] = {
+    "Up next: Start on the same goal": lambda c, a, b: _up(c).row_for(a).start_button.click(),  # type: ignore[union-attr]
+    "Up next: Enter on the same goal": lambda c, a, b: _row_enter(c, a),
+    "Up next: Start on another goal": lambda c, a, b: _up(c).row_for(b).start_button.click(),  # type: ignore[union-attr]
+    "Plan: the same goal": lambda c, a, b: _plan(c, a),
+    "Plan: another goal": lambda c, a, b: _plan(c, b),
+    "the nudge": lambda c, a, b: NudgePopup(c, c.nudges).primary_button.click(),
+    "the nudge in the window": lambda c, a, b: _banner(c).nudge_banner.action_buttons()[0].click(),
+    "the strict nudge": lambda c, a, b: _strict(c, lambda n: n.strict_lock_in("Client call", 25)),
+    "a goal reminder": lambda c, a, b: _reminder(c, a),
+    "a goal reminder of another goal": lambda c, a, b: _reminder(c, b),
+    "the summary: Start next": lambda c, a, b: _panel(c, "start_next"),
+    "the summary: Keep going": lambda c, a, b: _panel(c, "keep_going"),
+    "an AI app: the same goal": lambda c, a, b: _ai(c, "start_focus", goal_id=a),
+    "an AI app: another goal": lambda c, a, b: _ai(c, "start_focus", goal_id=b),
+    "an AI app: something else": lambda c, a, b: _ai(c, "start_focus", title="Tidy up", minutes=15),
+}
+#: Every way a break can start.
+BREAKS: dict[str, Callable[[AppContext, int, int], object]] = {
+    "the card: Not a focus block?": lambda c, a, b: _break_picker(c),
+    "the nudge: In a meeting": lambda c, a, b: c.nudges.start_meeting(30),  # type: ignore[union-attr]
+    "the nudge in the window: In a meeting": lambda c, a, b: _banner(c)._meeting(30),  # noqa: SLF001
+    "the strict nudge: Log rest": lambda c, a, b: _strict(c, lambda n: n.strict_rest(5)),
+    "the summary: Take a break": lambda c, a, b: _panel(c, "_on_primary"),
+    "an AI app: a break": lambda c, a, b: _ai(c, "change_focus", action="start_break", minutes=5),
+}
+#: The plan card's own ways, which use the words on it.
+OWN: dict[str, Callable[[AppContext], object]] = {
+    "Lock in": lambda c: QTest.mouseClick(_card(c).lock_in, Qt.MouseButton.LeftButton),
+    "Enter": lambda c: key(_card(c).fear_field.line_edit, Qt.Key.Key_Return),
+    "Ctrl+Enter": lambda c: _shortcut(c, "Ctrl+Return"),
+}
+
+
+@pytest.fixture
+def ready(focus: AppContext) -> AppContext:  # noqa: F811
+    """The Focus page after a first block, with no check-ins in the way."""
+    focus.settings.update(checkin_enabled=False)
+    focus.engine.start("Warm-up", 25)
+    _back_to_idle(focus)
+    return focus
+
+
+@pytest.mark.parametrize("way", [*SESSIONS, *BREAKS])
+def test_words_for_a_goal_are_saved_whatever_starts(ready: AppContext, way: str) -> None:
+    client, gym = _add(ready, "Client call", at="11:00"), _add(ready, "Gym")
+    assert _card(ready).planned_task_id() == client
+    _type_words(ready)
+    (SESSIONS | BREAKS)[way](ready, client, gym)
+    pump()
+    engine = ready.engine
+    assert str(engine.state) == ("break" if way in BREAKS else "focus")
+    assert _fear(ready, client) == WORDS and _fear(ready, gym) is None
+    if engine.planned_task_id == client:  # and this session shows them too
+        session = ready.repo.get_session(engine.session_id)  # type: ignore[arg-type]
+        assert session is not None and session.fear == engine.fear == WORDS
+        assert WORDS in page_of(ready).active_view.fear_label.text()
+    else:
+        assert engine.fear is None
+    _back_to_idle(ready)
+    card = _card(ready)
+    assert card.planned_task_id() == client and card.fear_field.text() == WORDS
+
+
+@pytest.mark.parametrize("way", [*SESSIONS, *BREAKS])
+def test_words_without_a_goal_stay_on_the_card_whatever_starts(ready: AppContext, way: str) -> None:
+    client, gym = _add(ready, "Client call", fear="They wait"), _add(ready, "Gym")
+    card = _card(ready)
+    QTest.mouseClick(card.task_field.line_edit, Qt.MouseButton.LeftButton)
+    card.task_field.line_edit.selectAll()
+    QTest.keyClicks(card.task_field.line_edit, "Email Bob")
+    card.set_minutes(45)
+    _type_words(ready, "Bob is angry")
+    (SESSIONS | BREAKS)[way](ready, client, gym)
+    pump()
+    assert str(ready.engine.state) == ("break" if way in BREAKS else "focus") and ready.engine.task != "Email Bob"
+    assert _fear(ready, client) == "They wait" and _fear(ready, gym) is None
+    _back_to_idle(ready)
+    assert (card.task_field.text(), card.fear_field.text(), card.minutes()) == ("Email Bob", "Bob is angry", 45)
+    key(card.fear_field.line_edit, Qt.Key.Key_Return)
+    assert (ready.engine.task, ready.engine.fear) == ("Email Bob", "Bob is angry")
+    _back_to_idle(ready)
+    assert card.planned_task_id() == client and card.fear_field.text() == "They wait"
+
+
+@pytest.mark.parametrize("next_block", ["Read a book", "Client call"])
+def test_words_without_a_goal_stay_when_the_break_names_the_next_block(ready: AppContext, next_block: str) -> None:
+    """Something new becomes the title. A goal just waits in Up next: the words are not about it."""
+    client, card = _add(ready, "Client call", fear="They wait"), _card(ready)
+    card.task_field.line_edit.selectAll()
+    QTest.keyClicks(card.task_field.line_edit, "Email Bob")
+    _type_words(ready, "Bob is angry")
+    _break_picker(ready)
+    field = page_of(ready).active_view.next_field.line_edit
+    field.selectAll()
+    QTest.keyClicks(field, next_block)
+    _back_to_idle(ready)
+    title = "Email Bob" if next_block == "Client call" else next_block
+    assert (card.task_field.text(), card.fear_field.text()) == (title, "Bob is angry")
+    _shortcut(ready, "Ctrl+2")
+    assert _fear(ready, client) == "They wait"
+
+
+@pytest.mark.parametrize("way", OWN)
+def test_the_cards_own_start_uses_the_words(ready: AppContext, way: str) -> None:
+    client = _add(ready, "Client call")
+    _type_words(ready)
+    OWN[way](ready)
+    assert ready.engine.planned_task_id == client and ready.engine.fear == WORDS == _fear(ready, client)
+
+
+# =========================================================================== the goal changes under it
+
+
+def test_ticking_the_goal_off_saves_the_words_and_goes_on(ready: AppContext) -> None:
+    client, gym = _add(ready, "Client call"), _add(ready, "Gym", fear="My back hurts")
+    card = _card(ready)
+    _type_words(ready)
+    QTest.mouseClick(_up(ready).row_for(client).check, Qt.MouseButton.LeftButton)  # type: ignore[union-attr]
+    assert ready.repo.get_task(client).done and _fear(ready, client) == WORDS  # type: ignore[union-attr]
+    assert (card.planned_task_id(), card.fear_field.text()) == (gym, "My back hurts")
+    key(card.fear_field.line_edit, Qt.Key.Key_Return)
+    assert ready.engine.planned_task_id == gym and _fear(ready, gym) == "My back hurts"
+
+
+def test_the_card_goes_on_when_the_words_are_written(ready: AppContext) -> None:
+    """An AI app renames the goal and puts another one first in the middle of a sentence."""
+    client, card = _add(ready, "Client call"), _card(ready)
+    _type_words(ready, "The client")
+    _ai(ready, "change_goal", id=client, title="Call the client")
+    urgent = _add(ready, "Urgent")
+    _ai(ready, "order_goals", ids=[urgent, client])
+    assert ready.nudges is not None and ready.nudges.first_task().id == urgent  # type: ignore[union-attr]
+    assert (card.task_field.text(), card.fear_field.text()) == ("Call the client", "The client")
+    QTest.keyClicks(card.fear_field.line_edit, " leaves")
+    QTest.mouseClick(_up(ready).add_field.line_edit, Qt.MouseButton.LeftButton)
+    assert _fear(ready, client) == WORDS and _fear(ready, urgent) is None
+    assert (card.planned_task_id(), card.fear_field.text()) == (urgent, "")
+
+
+@pytest.mark.parametrize("change", ["done", "tomorrow", "a new day"])
+def test_words_are_saved_when_the_goal_leaves_the_card(ready: AppContext, change: str) -> None:
+    client, card = _add(ready, "Client call"), _card(ready)
+    after = ready.repo.add_task("Gym", 25, plan_date=NEXT if change == "a new day" else TODAY, fear="My back hurts")
+    _type_words(ready)
+    if change == "done":
+        _ai(ready, "change_goal", id=client, done=True)
+    elif change == "tomorrow":
+        _ai(ready, "change_goal", id=client, date="tomorrow")
+    else:
+        ready.clock.advance(24 * 3600)  # type: ignore[attr-defined]
+        ready.day_watcher.check()  # type: ignore[union-attr]
+    assert _fear(ready, client) == WORDS
+    assert (card.planned_task_id(), card.fear_field.text()) == (after, "My back hurts")
+    QTest.keyClicks(QApplication.focusWidget(), "xy")  # typing on doesn't change the words of the next goal
+    _shortcut(ready, "Ctrl+2")
+    assert (_fear(ready, client), _fear(ready, after)) == (WORDS, "My back hurts")
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_words_come_back_with_a_deleted_goal(ready: AppContext, others: int) -> None:
+    client, card, up = _add(ready, "Client call"), _card(ready), _up(ready)
+    for i in range(others):
+        _add(ready, f"Other {i}")
+    _type_words(ready)
+    QTest.mouseClick(up.row_for(client), Qt.MouseButton.LeftButton, pos=QPoint(120, 20))
+    key(up.list, Qt.Key.Key_Delete)
+    assert ready.repo.get_task(client) is None and card.fear_field.text() == ""
+    win_of(ready).toasts.trigger_action()
+    assert (card.planned_task_id(), card.fear_field.text()) == (client, WORDS)
+
+
+def test_an_ai_app_deletes_the_goal_in_the_middle_of_a_sentence(ready: AppContext) -> None:
+    """Nothing to save them to: they stay on the card, with the name they were written for."""
+    client, gym, card = _add(ready, "Client call"), _add(ready, "Gym"), _card(ready)
+    _type_words(ready)
+    _ai(ready, "delete_goal", id=client)
+    for _ in range(2):
+        assert (card.task_field.text(), card.fear_field.text()) == ("Client call", WORDS)
+        _break_picker(ready)
+        _back_to_idle(ready)
+    QTest.mouseClick(card.fear_field.line_edit, Qt.MouseButton.LeftButton)
+    key(card.fear_field.line_edit, Qt.Key.Key_Escape)
+    ready.events.data_changed.emit("tasks")
+    assert card.planned_task_id() == gym
+
+
+def test_only_esc_throws_the_words_away(ready: AppContext) -> None:
+    client, card = _add(ready, "Client call", fear="They wait"), _card(ready)
+    _type_words(ready)
+    key(card.fear_field.line_edit, Qt.Key.Key_Escape)
+    assert card.fear_field.text() == "They wait"
+    _shortcut(ready, "Ctrl+2")
+    assert _fear(ready, client) == "They wait"
+    _shortcut(ready, "Ctrl+1")
+    _type_words(ready, " ")  # removed on purpose
+    _shortcut(ready, "Ctrl+2")
+    assert _fear(ready, client) is None
+
+
+def test_the_words_follow_a_title_that_is_changed_on_the_card(ready: AppContext) -> None:
+    """Words first and then their title: the goal that was there keeps its own."""
+    client, card = _add(ready, "Client call", fear="They wait"), _card(ready)
+    _type_words(ready, "Bob is angry")
+    QTest.mouseClick(card.task_field.line_edit, Qt.MouseButton.LeftButton)
+    card.task_field.line_edit.selectAll()
+    QTest.keyClicks(card.task_field.line_edit, "Email Bob")
+    key(card.task_field.line_edit, Qt.Key.Key_Return)
+    assert (ready.engine.task, ready.engine.fear) == ("Email Bob", "Bob is angry") and _fear(ready, client) == "They wait"
+
+
+# =========================================================================== Up next's own field
+
+
+def _open_field(ctx: AppContext, goal_id: int) -> None:
+    """⋯ → What if I don't?…, and type."""
+    _up(ctx).open_menu(goal_id)
+    choose("What if I don't?…")
+    field = _up(ctx).fear_editor()
+    assert field is not None and field.line_edit.hasFocus()
+    QTest.keyClicks(field.line_edit, WORDS)
+
+
+#: Every way the field of an Up next row can close, except Esc.
+CLOSINGS: dict[str, Callable[[AppContext, int], object]] = {
+    "Enter": lambda c, a: key(_up(c).fear_editor().line_edit, Qt.Key.Key_Return),  # type: ignore[union-attr]
+    "a click elsewhere": lambda c, a: QTest.mouseClick(page_of(c).idle_view.header, Qt.MouseButton.LeftButton),
+    "another page": lambda c, a: _shortcut(c, "Ctrl+2"),
+    "another day": lambda c, a: _ai(c, "change_goal", id=a, date="tomorrow"),
+    "an AI app starts the goal": lambda c, a: _ai(c, "start_focus", goal_id=a),
+    "an AI app starts something else": lambda c, a: _ai(c, "start_focus", title="Tidy up"),
+    "a break": lambda c, a: _ai(c, "change_focus", action="start_break", minutes=5),
+}
+
+
+@pytest.mark.parametrize("closing", CLOSINGS)
+def test_the_field_of_a_row_saves_however_it_closes(ready: AppContext, closing: str) -> None:
+    _add(ready, "Gym")
+    client = _add(ready, "Client call")
+    _open_field(ready, client)
+    CLOSINGS[closing](ready, client)
+    pump()
+    assert _up(ready).fear_editor() is None and _fear(ready, client) == WORDS
+    if ready.engine.is_active:
+        assert ready.engine.fear == (WORDS if ready.engine.planned_task_id == client else None)
+        focused = QApplication.focusWidget()
+        assert focused is None or not page_of(ready).active_view.isAncestorOf(focused)  # Space would press it
+    rows = [w for w in _up(ready).list.children() if hasattr(w, "task") and not w.isHidden()]  # type: ignore[attr-defined]
+    page_of(ready).idle_view.refresh()
+    assert len(rows) <= len(ready.repo.tasks_for_date(TODAY))  # no row twice
+
+
+def test_esc_closes_the_field_of_a_row_without_saving(ready: AppContext) -> None:
+    client = _add(ready, "Client call")
+    _open_field(ready, client)
+    QTest.keyClick(_up(ready).fear_editor().line_edit, Qt.Key.Key_Escape)  # type: ignore[union-attr]
+    assert _up(ready).fear_editor() is None and _fear(ready, client) is None
+
+
+def test_an_ai_app_deletes_the_goal_while_its_words_are_typed(ready: AppContext) -> None:
+    said: list[tuple[str, str]] = []
+    ready.events.toast.connect(lambda text, kind: said.append((text, kind)))
+    client = _add(ready, "Client call")
+    _open_field(ready, client)
+    _ai(ready, "delete_goal", id=client)
+    assert (f"‘Client call’ was deleted. You had written: “{WORDS}”", "words") in said
+
+
+# =========================================================================== the card at the start, and quitting
+
+
+@pytest.fixture
+def restart(qapp: QApplication, data_dir: Path, fake_clock: Any, no_summary: list[Any]) -> Any:  # noqa: F811
+    """Quits Madhura and starts it again: ``restart(ctx)`` → the new context."""
+    running: list[AppContext] = []
+
+    def run(before: AppContext | None = None) -> AppContext:
+        if before is not None:
+            dispose_shell(before, qapp)
+            running.remove(before)
+        ctx = make_shell(qapp, data_dir, fake_clock)
+        ctx.settings.update(after_start="stay", time_format="24h", checkin_enabled=False)
+        show(ctx)
+        running.append(ctx)
+        return ctx
+
+    yield run
+    for ctx in running:
+        dispose_shell(ctx, qapp)
+
+
+def test_the_card_offers_the_next_goal_after_a_start(restart: Any) -> None:
+    ctx = restart()
+    assert _card(ctx).task_field.text() == ""
+    first = _up(ctx).add_task("Write", 45)
+    assert (_card(ctx).planned_task_id(), _card(ctx).minutes()) == (first, 45)  # the first goal of a new user
+    second = _up(ctx).add_task("Call", 15)
+    ctx = restart(ctx)
+    assert (_card(ctx).planned_task_id(), _card(ctx).task_field.text(), _card(ctx).minutes()) == (first, "Write", 45)
+    _up(ctx).toggle_done(first)
+    assert _card(ctx).planned_task_id() == second
+
+
+def test_quitting_saves_the_words_of_a_goal(restart: Any) -> None:
+    ctx = restart()
+    client, other = _add(ctx, "Client call"), _add(ctx, "Gym")
+    _type_words(ctx)
+    ctx = restart(ctx)
+    assert _fear(ctx, client) == WORDS == _card(ctx).fear_field.text()
+    _open_field(ctx, other)
+    ctx = restart(ctx)
+    assert _fear(ctx, other) == WORDS
+
+
+def test_quitting_with_the_goal_form_open_keeps_the_words(restart: Any) -> None:
+    ctx = restart()
+    client = _add(ctx, "Client call", fear="Old words")
+    plan: Any = win_of(ctx).pages["plan"]
+    sheet = plan.edit_goal(client)
+    sheet.title_field.set_text("Not saved")
+    sheet.fear_field.line_edit.selectAll()
+    QTest.keyClicks(sheet.fear_field.line_edit, WORDS)
+    ctx = restart(ctx)
+    goal = ctx.repo.get_task(client)
+    assert goal is not None and (goal.title, goal.fear) == ("Client call", WORDS)
+    sheet = win_of(ctx).pages["plan"].new_goal(NEXT)  # type: ignore[attr-defined]
+    QTest.keyClicks(sheet.title_field.line_edit, "Email Bob")
+    QTest.keyClicks(sheet.fear_field.line_edit, "Bob is angry")
+    ctx = restart(ctx)
+    assert (_card(ctx).task_field.text(), _card(ctx).fear_field.text()) == ("Email Bob", "Bob is angry")
+    assert ctx.repo.tasks_for_date(NEXT) == []  # a form that wasn't saved makes no goal
+
+
+def test_words_without_a_goal_are_there_again_after_quitting(restart: Any) -> None:
+    ctx = restart()
+    client = _add(ctx, "Client call")
+    for _ in range(2):
+        QTest.mouseClick(_card(ctx).task_field.line_edit, Qt.MouseButton.LeftButton)
+        _card(ctx).task_field.line_edit.selectAll()
+        QTest.keyClicks(_card(ctx).task_field.line_edit, "Email Bob")
+        _card(ctx).set_minutes(35)
+        _type_words(ctx, "Bob is angry")
+        ctx = restart(restart(ctx))
+        card = _card(ctx)
+        assert (card.task_field.text(), card.fear_field.text(), card.minutes()) == ("Email Bob", "Bob is angry", 35)
+        key(card.task_field.line_edit, Qt.Key.Key_Return)
+        assert (ctx.engine.task, ctx.engine.fear) == ("Email Bob", "Bob is angry")
+        _back_to_idle(ctx)
+        ctx = restart(ctx)  # used: the next goal is offered again
+        assert (_card(ctx).planned_task_id(), _card(ctx).fear_field.text()) == (client, "")

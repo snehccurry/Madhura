@@ -1,5 +1,5 @@
-"""Helpers for the Focus page idle view [P1]: day totals, goal streaks, session captions and the
-undo-able pending actions behind "Deleted — Undo" toasts.
+"""Helpers for the Focus page idle view [P1]: day totals, goal streaks, session captions, saving what
+was typed under "What if I don't?" and the undo-able pending actions behind "Deleted — Undo" toasts.
 
 Everything that reads time uses ``ctx.today()`` / ``ctx.day_bounds()`` (logical day, spec §1.1).
 """
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QObject, QTimer
 
 from madhura.core.days import logical_date
-from madhura.core.models import Outcome, Session
+from madhura.core.models import Outcome, Session, clean_fear
 from madhura.core.streaks import day_streak
 from madhura.core.timefmt import fmt_duration
 
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "STREAK_LOOKBACK_DAYS",
+    "UNSAVED_WORDS_KEY",
     "totals_by_date",
     "goal_dates",
     "focus_score",
@@ -31,6 +32,7 @@ __all__ = [
     "session_caption",
     "today_sessions",
     "goal_streak",
+    "save_words",
     "UndoQueue",
 ]
 
@@ -38,6 +40,8 @@ log = logging.getLogger(__name__)
 
 #: How far back the goal streak looks (days).
 STREAK_LOOKBACK_DAYS = 120
+#: kv: words on the plan card that have no goal to be saved to, with the block they are for.
+UNSAVED_WORDS_KEY = "plan_card_words"
 
 
 def totals_by_date(sessions: Iterable[Session], day_start_hour: int) -> dict[date, int]:
@@ -106,6 +110,20 @@ def goal_streak(ctx: AppContext, today: date | None = None) -> tuple[int, int]:
     _, end = ctx.day_bounds(today)
     totals = totals_by_date(ctx.repo.sessions_between(start, end), hour)
     return day_streak(goal_dates(totals, goal_seconds), today, int(ctx.settings.get("work_days")))
+
+
+def save_words(ctx: AppContext, goal_id: int, words: str) -> bool:
+    """Save what the user typed under "What if I don't?" to its goal, and to the session on that goal
+    if one has just started. False when the goal is gone."""
+    goal, engine, fear = ctx.repo.get_task(goal_id), ctx.engine, clean_fear(words)
+    if goal is None:
+        return False
+    if fear != goal.fear:
+        ctx.repo.update_task(goal.id, fear=fear)
+        if engine.is_active and engine.planned_task_id == goal.id:
+            engine.set_fear(fear)
+    ctx.events.data_changed.emit("tasks")
+    return True
 
 
 # =========================================================================== undo queue

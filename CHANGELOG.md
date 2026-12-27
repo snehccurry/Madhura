@@ -29,6 +29,7 @@ Plan your day by talking to Claude or Codex, see why it matters in every reminde
 - Quitting while another program was connected to Madhura could log an error.
 - Restoring a backup made during a session started that old session running again. It now waits paused.
 - The plan card kept a goal's old length and project after they were changed on its row.
+- The plan card was empty after Madhura was started, although a goal was next.
 
 ## [2.2.1] — 2026-12-15
 
