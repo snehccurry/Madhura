@@ -48,6 +48,7 @@ from madhura.core.timefmt import (
 )
 from madhura.services.next_goal import next_goal
 from madhura.ui import fonts, icons, theme
+from madhura.ui.overlays.wrap_up import next_day_word
 from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
 from madhura.ui.widgets._common import elide, plain_tip
 from madhura.ui.widgets.banner import InlineBanner
@@ -113,9 +114,9 @@ BREAK_DEFAULT_MINUTES = {"Break": 15, "Lunch": 45, "Meeting": 30, "Admin": 30}
 #: Section keys used for dirty tracking.
 SECTIONS = ("header", "plan", "upnext", "today", "parking", "banners", "nudge")
 _DATA_SECTIONS: dict[str, tuple[str, ...]] = {
-    "sessions": ("header", "today", "plan"),
+    "sessions": ("header", "today", "plan", "nudge"),
     "checkins": ("today",),
-    "tasks": ("upnext", "banners", "plan"),
+    "tasks": ("upnext", "banners", "plan", "nudge"),
     "captures": ("parking",),
     "all": SECTIONS,
 }
@@ -130,6 +131,7 @@ _SETTING_SECTIONS: dict[str, tuple[str, ...]] = {
     "work_days": ("header",),
     "day_start_hour": SECTIONS,
     "nudge_mode": ("nudge",),
+    "nudge_fear": ("nudge",),
 }
 
 
@@ -1365,7 +1367,7 @@ class UpNextCard(Card):
             self.refresh()
 
     def open_menu(self, task_id: int, pos: QPoint | None = None) -> Menu | None:
-        """Show the ⋯ menu (Edit · Move to tomorrow · Delete) for a task."""
+        """Show the ⋯ menu (Edit · Move to the next work day · Delete) for a task."""
         row = self.row_for(task_id)
         task = self._task(task_id)
         if row is None or task is None:
@@ -1374,7 +1376,9 @@ class UpNextCard(Card):
         menu.add_action("Edit", lambda: self.begin_edit(task_id), icon="edit", shortcut_text="F2")
         if not task.done:
             menu.add_action("What if I don't?…", lambda: self.edit_fear(task_id), icon="flame")
-            menu.add_action("Move to tomorrow", lambda: self.move_to_tomorrow(task_id), icon="calendar")
+            today = self._ctx.today()
+            target = next_work_day(today, int(self._ctx.settings.get("work_days")))
+            menu.add_action(f"Move to {next_day_word(today, target)}", lambda: self.move_to_tomorrow(task_id), icon="calendar")
         menu.add_separator()
         menu.add_action("Delete", lambda: self.delete_task(task_id), icon="trash", shortcut_text="Del", danger=True)
         row.set_actions_pinned(True)

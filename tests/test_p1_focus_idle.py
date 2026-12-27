@@ -517,6 +517,25 @@ def test_move_to_tomorrow_skips_non_work_days(focus: AppContext) -> None:  # noq
     assert win_of(focus).toasts.text() == "Moved to Mon 19 Oct"
 
 
+def test_the_menu_names_the_day_it_moves_to(focus: AppContext) -> None:  # noqa: F811
+    focus.clock.set(datetime(2026, 10, 16, 10, 0))  # Friday
+    focus.events.day_changed.emit()
+    tid = focus.repo.add_task("Weekend-proof", plan_date=date(2026, 10, 16))
+    focus.events.data_changed.emit("tasks")
+    up = _up(focus)
+    up.list.setFocus()
+    key(up.list, Qt.Key.Key_Menu)
+    choose("Move to Monday")
+    assert focus.repo.get_task(tid).plan_date == date(2026, 10, 19)
+    focus.settings.update(work_days=127)
+    tid = focus.repo.add_task("Any day", plan_date=date(2026, 10, 16))
+    focus.events.data_changed.emit("tasks")
+    up.list.setFocus()
+    key(up.list, Qt.Key.Key_Menu)
+    choose("Move to tomorrow")
+    assert focus.repo.get_task(tid).plan_date == date(2026, 10, 17)
+
+
 def test_keyboard_navigation_enter_starts_and_down_reaches_add_row(focus: AppContext) -> None:  # noqa: F811
     repo = focus.repo
     a = repo.add_task("A", plan_date=TODAY)
@@ -1081,6 +1100,29 @@ def test_firm_nudge_shows_the_users_words(focus: AppContext) -> None:  # noqa: F
     assert view.nudge_fear.text() == "A day gone" and view.nudge_fear.isVisibleTo(view.banner_box)
     view.set_nudge_banner(False)
     assert not view.nudge_fear.isVisibleTo(view.banner_box)
+
+
+def test_the_firm_banner_follows_the_goals(focus: AppContext) -> None:  # noqa: F811
+    focus.settings.update(nudge_mode="firm", nudge_fear="A day gone")
+    invoice = focus.repo.add_task("Invoice", 25, plan_date=TODAY, fear="They leave")
+    gym = focus.repo.add_task("Gym", 30, plan_date=TODAY)
+    focus.events.data_changed.emit("tasks")
+    view, up = _idle(focus), _up(focus)
+    view.set_nudge_banner(True)
+    first = view.nudge_banner.action_buttons
+    assert first()[0].text() == "Start ‘Invoice’ · 25m" and view.nudge_fear.text() == "They leave"
+    up.edit_fear(invoice)
+    up.fear_editor().set_text("")
+    key(up.fear_editor().line_edit, Qt.Key.Key_Return)
+    assert view.nudge_fear.text() == "A day gone"
+    focus.settings.update(nudge_fear="")
+    assert not view.nudge_fear.text() and not view.nudge_fear.isVisibleTo(view.banner_box)
+    up.list.setFocus()
+    up.list.select_id(invoice)
+    key(up.list, Qt.Key.Key_Space)
+    assert first()[0].text() == "Start ‘Gym’ · 30m"
+    first()[0].click()
+    assert focus.engine.planned_task_id == gym
 
 
 def test_removed_words_do_not_come_back(focus: AppContext) -> None:  # noqa: F811
