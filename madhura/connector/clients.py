@@ -1,8 +1,9 @@
 """Connect Madhura to the AI apps on this computer: Claude, Claude Code and Codex.
 
 Each app keeps a list of MCP servers in a file of its own. Connecting adds one entry named
-"madhura" and leaves everything else in that file as it was; the previous version is kept next to
-it as ``<name>.before-madhura``. A file we can't read safely is never rewritten.
+"madhura" and leaves everything else in that file as it was. The version from before Madhura was
+ever added stays next to it as ``<name>.before-madhura``. A file we can't read safely is never
+rewritten.
 """
 
 from __future__ import annotations
@@ -12,12 +13,15 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from madhura import paths
 
 try:
     import tomllib
@@ -29,7 +33,9 @@ __all__ = ["Client", "ClientError", "CLIENTS", "server_command", "command_text",
 log = logging.getLogger(__name__)
 
 SERVER_KEY = "madhura"
+#: The user's own version of the file, kept for good, and the one from before the latest Connect.
 _BACKUP_SUFFIX = ".before-madhura"
+_LATEST_SUFFIX = ".before-madhura-latest"
 _CLI_TIMEOUT_S = 60
 
 #: Connection states.
@@ -41,15 +47,23 @@ class ClientError(RuntimeError):
 
 
 def server_command() -> list[str]:
-    """argv an AI app uses to start the connector of this copy of Madhura."""
+    """argv an AI app uses to start the connector of this copy of Madhura.
+
+    A data folder of the user's own is part of it: AI apps pass few environment variables on, so
+    the connector would look for a Madhura that uses the standard folder.
+    """
+    ours = ["--mcp"]
+    folder = paths.custom_data_dir()
+    if folder is not None:
+        ours += ["--data-dir", str(folder)]
     if getattr(sys, "frozen", False):
-        return [sys.executable, "--mcp"]
+        return [sys.executable, *ours]
     from madhura.platform import autostart
 
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe" and python.with_name("python.exe").exists():
         python = python.with_name("python.exe")
-    return [str(python), *autostart.source_module_args(), "--mcp"]
+    return [str(python), *autostart.source_module_args(), *ours]
 
 
 def command_text() -> str:
@@ -65,19 +79,48 @@ def command_text() -> str:
 # =========================================================================== files
 
 
-def _write(path: Path, text: str, previous: bytes | None) -> None:
-    """Replace *path* atomically, keeping the version before it."""
+def _create(path: Path, data: bytes, mode: int) -> None:
+    """Write a new file only its owner can read, then give it *mode* (these files can hold keys)."""
+    path.unlink(missing_ok=True)
+    with open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600), "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if sys.platform != "win32":
+        os.chmod(path, mode)
+
+
+def _keep_copy(path: Path, previous: bytes, mode: int, *, had_ours: bool) -> None:
+    """Keep the user's version from before the change. The first copy is never overwritten, and a
+    version that already has our entry never replaces one that doesn't."""
+    first = path.with_name(path.name + _BACKUP_SUFFIX)
+    kept = _read_bytes(first)
+    if not previous.strip() or previous == kept:
+        return
+    if not (kept or b"").strip():
+        _create(first, previous, mode)
+    elif not had_ours:
+        _create(path.with_name(path.name + _LATEST_SUFFIX), previous, mode)
+
+
+def _write(path: Path, text: str, previous: bytes | None, *, had_ours: bool) -> None:
+    """Replace *path* atomically with *text*, keeping *previous* (what it held when it was read)."""
+    path = path.resolve()  # a link (dotfiles folders) stays a link
     path.parent.mkdir(parents=True, exist_ok=True)
+    data = text.encode("utf-8")
+    mode = 0o600
     if previous is not None:
-        path.with_name(path.name + _BACKUP_SUFFIX).write_bytes(previous)
+        if not os.access(path, os.W_OK):
+            raise ClientError(f"{path.name} is read-only, so Madhura left it alone.")
+        mode = stat.S_IMODE(path.stat().st_mode)
+        _keep_copy(path, previous, mode, had_ours=had_ours)
     tmp = path.with_name(path.name + ".madhura-tmp")
     try:
-        with open(tmp, "w", encoding="utf-8", newline="") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
+        _create(tmp, data, mode)
+        if _read_bytes(path) != previous:
+            raise ClientError(f"{path.name} was changed by another app just now. Try again.")
         os.replace(tmp, path)
-    except OSError:
+    except BaseException:
         tmp.unlink(missing_ok=True)
         raise
 
@@ -89,9 +132,19 @@ def _read_bytes(path: Path) -> bytes | None:
         return None
 
 
+def _refuse_emptied(path: Path, raw: bytes | None) -> None:
+    """An empty file next to a copy with content means something went wrong with it: say so."""
+    if raw is None or raw.strip():
+        return
+    copy = path.resolve().with_name(path.resolve().name + _BACKUP_SUFFIX)
+    if (_read_bytes(copy) or b"").strip():
+        raise ClientError(f"{path.name} is empty now. Your earlier settings are next to it, in {copy.name}. Put them back first.")
+
+
 def _load_json(path: Path) -> tuple[dict[str, Any], bytes | None]:
     raw = _read_bytes(path)
     if raw is None or not raw.strip():
+        _refuse_emptied(path, raw)
         return {}, raw
     try:
         data = json.loads(raw.decode("utf-8-sig"))
@@ -105,9 +158,10 @@ def _load_json(path: Path) -> tuple[dict[str, Any], bytes | None]:
 def _entry_state(entry: Any) -> str:
     if not isinstance(entry, dict):
         return NOT_CONNECTED
-    command = server_command()
-    same = [str(entry.get("command", "")), *map(str, entry.get("args") or [])] == command
-    return CONNECTED if same else OUTDATED
+    args = entry.get("args") or []
+    if not isinstance(args, list):
+        return OUTDATED
+    return CONNECTED if [str(entry.get("command", "")), *map(str, args)] == server_command() else OUTDATED
 
 
 def _combined(states: list[str]) -> str:
@@ -160,12 +214,18 @@ def _claude_set(connect: bool) -> None:
     command = server_command()
     for path, data, raw in loaded:
         servers = dict(data.get("mcpServers", {}))
+        had_ours = SERVER_KEY in servers
         if connect:
             servers[SERVER_KEY] = {"command": command[0], "args": command[1:]}
         elif servers.pop(SERVER_KEY, None) is None:
             continue
         data = {**data, "mcpServers": servers}
-        _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", raw)
+        text = json.dumps(data, indent=2, ensure_ascii=False)
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:  # half an emoji somewhere: only the escaped form can hold it
+            text = json.dumps(data, indent=2)
+        _write(path, text + "\n", raw, had_ours=had_ours)
 
 
 # =========================================================================== Claude Code
@@ -224,6 +284,8 @@ def _claude_code_set(connect: bool) -> None:
         if done.returncode != 0:
             log.warning("claude mcp add failed: %s", (done.stderr or done.stdout).strip()[:500])
             raise ClientError("Claude Code didn't accept the connection.")
+    elif _claude_code_state() not in (NOT_CONNECTED, NOT_INSTALLED):
+        raise ClientError("Claude Code didn't remove the connection. Try again in a moment.")
 
 
 # =========================================================================== Codex
@@ -259,15 +321,25 @@ _TOML_OURS = re.compile(rf"""^\s*\[\s*mcp_servers\s*\.\s*["']?{SERVER_KEY}["']?\
 
 
 def _without_ours(text: str) -> str:
-    """*text* without the ``[mcp_servers.madhura]`` table and its sub-tables."""
+    """*text* without the ``[mcp_servers.madhura]`` table and its sub-tables. Comments and blank
+    lines after our last value stay: they belong to what follows."""
     kept: list[str] = []
+    after: list[str] = []
     ours = False
     for line in text.splitlines(keepends=True):
         if _TOML_TABLE.match(line):
             ours = _TOML_OURS.match(line) is not None
+            kept += after
+            after = []
+            if ours:
+                continue
         if not ours:
             kept.append(line)
-    return "".join(kept)
+        elif not line.strip() or line.lstrip().startswith("#"):
+            after.append(line)
+        else:
+            after = []
+    return "".join(kept + after)
 
 
 def _others(config: dict[str, Any]) -> dict[str, Any]:
@@ -280,7 +352,10 @@ def _codex_set(connect: bool) -> None:
     if not path.parent.is_dir():
         raise ClientError("Codex wasn't found on this computer.")
     raw = _read_bytes(path)
+    _refuse_emptied(path, raw)
     before = _codex_load(raw)
+    if not isinstance(before.get("mcp_servers", {}), dict):
+        raise ClientError("Codex's config.toml isn't in a form Madhura knows, so it was left alone.")
     old = (raw or b"").decode("utf-8-sig")
     text = _without_ours(old)
     if connect:
@@ -291,6 +366,8 @@ def _codex_set(connect: bool) -> None:
             f"command = {json.dumps(command[0], ensure_ascii=False)}\n"
             f"args = {json.dumps(command[1:], ensure_ascii=False)}\n"
         )
+    elif text != old:
+        text = text.rstrip() + "\n" if text.strip() else ""
     if text == old:
         return
     try:
@@ -301,7 +378,7 @@ def _codex_set(connect: bool) -> None:
     right = _entry_state(entry) == CONNECTED if connect else entry is None
     if after is None or not right or _others(after) != _others(before):
         raise ClientError("Codex's config.toml is written in a way Madhura can't change safely, so it was left alone.")
-    _write(path, text, raw)
+    _write(path, text, raw, had_ours=SERVER_KEY in before.get("mcp_servers", {}))
 
 
 # =========================================================================== the list

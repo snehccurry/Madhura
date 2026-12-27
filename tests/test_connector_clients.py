@@ -4,6 +4,8 @@ file, everything else in there stays, and a file that can't be read safely is ne
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -181,5 +183,140 @@ def test_settings_page_connects_and_disconnects(octx: AppContext, claude_files: 
         button.click()
         qtbot.waitUntil(lambda: button.isEnabled(), timeout=5000)
         assert octx.window.toasts[-1][1] == "error" and claude_files[0].read_text() == "{oops"
+    finally:
+        page.deleteLater()
+
+
+# --------------------------------------------------------------------------- the user's own copy
+
+
+def _copy(path: Path, suffix: str = ".before-madhura") -> Path:
+    return path.with_name(path.name + suffix)
+
+
+def test_the_first_copy_is_never_overwritten(claude_files: list[Path]) -> None:
+    store = claude_files[0]
+    original = '{"mcpServers": {"files": {"command": "npx"}},   "note": "my own layout"}'
+    store.write_text(original, encoding="utf-8")
+    for _ in range(2):
+        CLAUDE.set(True)
+        CLAUDE.set(False)
+    assert _copy(store).read_text(encoding="utf-8") == original
+    store.write_text('{"mcpServers": {"new": {"command": "x"}}}', encoding="utf-8")
+    CLAUDE.set(True)
+    assert _copy(store).read_text(encoding="utf-8") == original
+    assert "new" in _copy(store, ".before-madhura-latest").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("app", ["claude", "codex"])
+def test_an_emptied_file_is_not_taken_for_a_new_one(claude_files: list[Path], codex_file: Path, app: str) -> None:
+    client, path, old = (CLAUDE, claude_files[0], '{"mcpServers": {"a": {"command": "x"}}}') if app == "claude" else (CODEX, codex_file, CODEX_OLD)
+    path.write_text(old, encoding="utf-8")
+    client.set(True)
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ClientError, match="is empty now.*before-madhura"):
+        client.set(True)
+    assert _copy(path).read_text(encoding="utf-8") == old and path.read_text() == ""
+
+
+def test_codex_comments_below_our_entry_stay(codex_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    codex_file.write_text(CODEX_OLD, encoding="utf-8")
+    CODEX.set(True)
+    mine = '\n# a note\n# [mcp_servers.old]\n# command = "x"\n\n# VPN only\n[mcp_servers.gh]\ncommand = "gh"\n# the end\n'
+    codex_file.write_text(codex_file.read_text(encoding="utf-8") + mine, encoding="utf-8")
+    comments = [line for line in mine.splitlines() if line.startswith("#")]
+    monkeypatch.setattr(clients, "server_command", lambda: [r"D:\New\Madhura.exe", "--mcp"])
+    for connect in (True, False):
+        CODEX.set(connect)
+        text = codex_file.read_text(encoding="utf-8")
+        assert [line for line in text.splitlines() if line in comments] == comments
+        assert text.index("# VPN only") < text.index("[mcp_servers.gh]")
+        assert ("madhura" in text) is connect
+
+
+def test_a_linked_settings_file_stays_a_link(codex_file: Path, tmp_path: Path) -> None:
+    real = tmp_path / "dotfiles" / "codex.toml"
+    real.parent.mkdir()
+    real.write_text(CODEX_OLD, encoding="utf-8")
+    try:
+        codex_file.symlink_to(real)
+    except OSError:
+        pytest.skip("links need a permission here")
+    CODEX.set(True)
+    assert codex_file.is_symlink() and "madhura" in real.read_text(encoding="utf-8")
+    assert _copy(real).read_text(encoding="utf-8") == CODEX_OLD
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows files take their folder's permissions")
+def test_a_private_file_stays_private(codex_file: Path) -> None:
+    codex_file.write_text(CODEX_OLD, encoding="utf-8")
+    codex_file.chmod(0o600)
+    CODEX.set(True)
+    assert codex_file.stat().st_mode & 0o777 == _copy(codex_file).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_read_only_file_is_left_alone(codex_file: Path) -> None:
+    codex_file.write_text(CODEX_OLD, encoding="utf-8")
+    codex_file.chmod(0o444)
+    try:
+        if os.access(codex_file, os.W_OK):
+            pytest.skip("this user may write anything")
+        with pytest.raises(ClientError, match="read-only"):
+            CODEX.set(True)
+        assert codex_file.read_text(encoding="utf-8") == CODEX_OLD
+    finally:
+        codex_file.chmod(0o644)
+
+
+def test_a_change_made_meanwhile_is_not_lost(claude_files: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    store = claude_files[0]
+    store.write_text("{}", encoding="utf-8")
+    fsync = os.fsync
+
+    def other_app_writes(fd: int) -> None:
+        fsync(fd)
+        store.write_text('{"theirs": 1}', encoding="utf-8")
+
+    monkeypatch.setattr(clients.os, "fsync", other_app_writes)
+    with pytest.raises(ClientError, match="another app"):
+        CLAUDE.set(True)
+    assert store.read_text(encoding="utf-8") == '{"theirs": 1}' and not list(store.parent.glob("*.madhura-tmp"))
+
+
+def test_odd_values_in_the_files(claude_files: list[Path], codex_file: Path) -> None:
+    store = claude_files[0]
+    store.write_text('{"half": "\\ud83d", "mcpServers": {"madhura": {"command": "x", "args": 5}}}', encoding="utf-8")
+    assert CLAUDE.state() == OUTDATED
+    CLAUDE.set(True)
+    assert json.loads(store.read_text(encoding="utf-8"))["half"] == "\ud83d" and CLAUDE.state() == CONNECTED
+    codex_file.write_text('[[mcp_servers]]\nname = "x"\n', encoding="utf-8")
+    assert CODEX.state() == NOT_CONNECTED
+    with pytest.raises(ClientError, match="left alone"):
+        CODEX.set(True)
+
+
+def test_claude_code_that_keeps_the_entry_is_not_called_disconnected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Failed:
+        returncode, stdout, stderr = 1, "", "no"
+
+    monkeypatch.setattr(clients, "_claude_cli", lambda: "claude")
+    monkeypatch.setattr(clients, "_run_claude", lambda _cli, *_a: Failed)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"madhura": {"command": COMMAND[0], "args": COMMAND[1:]}}}))
+    with pytest.raises(ClientError, match="didn't remove"):
+        CODE.set(False)
+
+
+def test_the_button_comes_back_whatever_goes_wrong(octx: AppContext, qtbot: Any) -> None:  # noqa: F811
+    from madhura.ui.pages.settings_page import SettingsPage
+
+    def explode(_connect: bool) -> None:
+        raise RecursionError("odd file")
+
+    page = SettingsPage(octx)
+    try:
+        page.set_client(clients.Client("claude", "Claude app", lambda: NOT_CONNECTED, explode, ""), connect=True)
+        qtbot.waitUntil(lambda: page.client_buttons["claude"].text() != "Working…", timeout=5000)
+        assert octx.window.toasts[-1][1] == "error" and not octx.settings.get("connector_enabled")
     finally:
         page.deleteLater()

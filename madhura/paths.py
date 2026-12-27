@@ -126,6 +126,16 @@ def data_dir(*, create: bool = True) -> Path:
     return _ensure(path) if create else path
 
 
+def custom_data_dir() -> Path | None:
+    """The data folder when the environment moved it away from this system's standard place, else None."""
+    folder = Path(os.path.abspath(data_dir(create=False)))
+    if os.environ.get(ENV_DATA_DIR):
+        return folder
+    if sys.platform not in ("win32", "darwin") and folder != Path.home() / ".local" / "share" / "madhura":
+        return folder
+    return None
+
+
 def db_path() -> Path:
     """Path of the SQLite database file."""
     return data_dir() / "madhura.db"

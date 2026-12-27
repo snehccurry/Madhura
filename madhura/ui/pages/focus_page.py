@@ -276,7 +276,7 @@ class FocusPage(QWidget):
             self.away_banner.show()
         elif self._skipped_seconds is not None and str(engine.state) == "focus":
             gap = fmt_duration(max(60, self._skipped_seconds))
-            self.away_banner.set_text(f"Your session carried on. The {gap} your computer was off or asleep isn't counted.")
+            self.away_banner.set_text(f"Your session carried on. The {gap} your computer was asleep or Madhura was closed isn't counted.")
             self.away_banner.set_actions([])
             self.away_banner.show()
         else:

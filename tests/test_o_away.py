@@ -348,18 +348,29 @@ def test_a_new_session_forgets_the_pending_offer(octx: AppContext, idle: Idle) -
     assert octx.away.panel is None
 
 
-def test_sleep_while_away_leaves_the_whole_absence_out(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+@pytest.mark.parametrize("attention_first", [False, True])
+def test_sleep_while_away_offers_only_the_time_awake(octx: AppContext, idle: Idle, attention_first: bool) -> None:  # noqa: F811
+    """The sleep goes by itself; the 20 minutes before it are the user's to keep or remove. Waking can
+    reach the away service before the engine's timer."""
     octx.engine.start("Write", 60)
     work(octx, idle, 5 * 60)
     advance(octx, 20 * 60, 1)
     octx.clock.advance(2 * 3600)  # type: ignore[attr-defined]
-    octx.engine.poll()
     engine = octx.engine
+    if attention_first:
+        idle.touch()
+        octx.attention.changed.emit(octx.attention.state)
+    else:
+        engine.poll()
+        idle.touch()
+        advance(octx, 2, 1)
     assert str(engine.state) == "focus"
-    assert engine.focused_seconds == pytest.approx(5 * 60, abs=2)
-    idle.touch()
-    advance(octx, 2, 1)
-    assert octx.away.panel is None  # already left out: nothing to offer
+    assert engine.focused_seconds == pytest.approx(25 * 60, abs=4)
+    assert octx.away.panel.seconds() == pytest.approx(20 * 60, abs=4)
+    octx.away.panel.remove()
+    assert engine.focused_seconds == pytest.approx(5 * 60, abs=6)
+    octx.away._cancel_panel()
+    advance(octx, 60, 1)
     go_away(octx, idle, 7 * 60)  # a new stretch after waking is offered as usual
     assert octx.away.panel.seconds() == pytest.approx(7 * 60, abs=3)
     engine.pause()

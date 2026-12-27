@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QEvent, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QApplication
@@ -485,7 +486,9 @@ def test_close_without_tray_quits(shell: AppContext) -> None:  # noqa: F811
     assert shell.flags["quit_calls"] == 1 and shell.flags["quitting"] is True
 
 
-def test_quit_without_tray_confirms_and_pauses(shell: AppContext, monkeypatch) -> None:  # noqa: F811, ANN001
+@pytest.mark.parametrize("auto_pause", [False, True])
+def test_quit_without_tray_asks_first(shell: AppContext, monkeypatch, auto_pause: bool) -> None:  # noqa: F811, ANN001
+    shell.settings.update(auto_pause=auto_pause)
     win = _win(shell)
     win.show_main()
     shell.engine.start("Write", 30)
@@ -500,15 +503,18 @@ def test_quit_without_tray_confirms_and_pauses(shell: AppContext, monkeypatch) -
     win.quit_app()
     assert shell.flags["quit_calls"] == 0 and str(shell.engine.state) == "focus"
     _shortcut(win, "Ctrl+Q").activated.emit()
-    assert shell.flags["quit_calls"] == 1 and str(shell.engine.state) == "paused"
-    assert asked == ["Quit and pause your session?"] * 2
+    # Madhura pauses a session only for users who switched that on.
+    assert shell.flags["quit_calls"] == 1 and str(shell.engine.state) == ("paused" if auto_pause else "focus")
+    assert asked == ["Quit and pause your session?" if auto_pause else "Quit during your session?"] * 2
 
 
-def test_quit_with_tray_pauses_without_asking(tray_shell: AppContext, monkeypatch) -> None:  # noqa: F811, ANN001
+@pytest.mark.parametrize("auto_pause", [False, True])
+def test_quit_with_tray_never_asks(tray_shell: AppContext, monkeypatch, auto_pause: bool) -> None:  # noqa: F811, ANN001
+    tray_shell.settings.update(auto_pause=auto_pause)
     monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked")))
     tray_shell.engine.start("Write", 30)
     _win(tray_shell).quit_app()
-    assert tray_shell.flags["quit_calls"] == 1 and str(tray_shell.engine.state) == "paused"
+    assert tray_shell.flags["quit_calls"] == 1 and str(tray_shell.engine.state) == ("paused" if auto_pause else "focus")
 
 
 # --------------------------------------------------------------------------- geometry

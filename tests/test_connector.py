@@ -212,8 +212,11 @@ def test_only_the_users_own_words_are_saved(ai: Caller) -> None:
     ctx.engine.start("Send the invoice", 25, planned_task_id=goal)
     ai("set_what_if_i_dont", **{"for": "goal", "id": goal, "words": "They leave", "said_by_the_user": True})
     assert ctx.repo.get_task(goal).fear == ctx.engine.fear == "They leave"  # the running session too
-    ai("set_what_if_i_dont", **{"for": "session", "words": "", "said_by_the_user": False})  # clearing invents nothing
-    assert ctx.engine.fear is None
+    assert "“They leave”" in ai.toasts[-1]  # the words themselves, so a made-up one is noticed at once
+    assert "Only the user removes these" in ai.refused("set_what_if_i_dont", **{"for": "session", "words": "", "said_by_the_user": False})
+    assert ctx.engine.fear == "They leave"
+    ai("set_what_if_i_dont", **{"for": "session", "words": "", "said_by_the_user": True})
+    assert ctx.engine.fear is None and "removed your words: “They leave”" in ai.toasts[-1]
     ai("set_what_if_i_dont", **{"for": "nudges", "words": "A day gone", "said_by_the_user": True})
     assert ctx.settings.get("nudge_fear") == "A day gone"
 
@@ -258,3 +261,67 @@ def test_thoughts(ai: Caller) -> None:
     assert [c.text for c in ai.ctx.repo.open_captures()] == ["Call the bank"]
     ai("clear_thought", id=saved["id"])
     assert ai.ctx.repo.open_captures() == []
+
+
+# --------------------------------------------------------------------------- the user stays in charge
+
+
+def test_every_change_to_a_session_is_announced(ai: Caller) -> None:
+    ai("start_focus", title="Write")
+    for args, words in (
+        ({"action": "pause"}, "paused your session"),
+        ({"action": "resume"}, "resumed your session"),
+        ({"action": "add_minutes", "minutes": 5}, "added 5 min"),
+        ({"action": "finish"}, "finished “Write”"),
+        ({"action": "start_break", "minutes": 5}, "started a 5-minute break"),
+    ):
+        ai("change_focus", **args)
+        assert words in ai.toasts[-1]
+
+
+def test_a_goal_being_deleted_is_gone_for_the_ai(ai: Caller) -> None:
+    ctx = ai.ctx
+    kept, going = ctx.repo.add_task("Keep"), ctx.repo.add_task("Going")
+    ctx.deleting_goals.add(going)  # Undo is still on screen
+    assert [g["id"] for g in ai("get_day")["goals"]] == [kept]
+    assert "no goal" in ai.refused("change_goal", id=going, minutes=50)
+    assert [g["id"] for g in ai("order_goals", ids=[kept])["goals"]] == [kept]
+
+
+def test_a_goal_cannot_be_moved_to_a_day_that_is_over(ai: Caller) -> None:
+    ctx = ai.ctx
+    goal = ctx.repo.add_task("Write")
+    assert "day is over" in ai.refused("change_goal", id=goal, date="yesterday")
+    assert ctx.repo.get_task(goal).plan_date == ctx.today()
+    ai("change_goal", id=goal, date="yesterday", done=True)  # it was done that day
+    assert ctx.repo.get_task(goal).plan_date == ctx.today() - timedelta(days=1)
+
+
+def test_a_habit_keeps_its_reminder_choice(ai: Caller) -> None:
+    habit = ai.ctx.repo.add_habit("Shower", reminder=True)
+    ai("save_habit", id=habit, emoji="🚿")
+    assert ai.ctx.repo.get_habit(habit).reminder  # no time yet: it reminds as soon as there is one
+    ai("save_habit", id=habit, time="08:00")
+    assert ai.ctx.repo.get_habit(habit).reminder
+    ai("save_habit", id=habit, time="")
+    assert not ai.ctx.repo.get_habit(habit).reminder
+
+
+def test_an_open_habit_sheet_keeps_what_was_saved_meanwhile(ai: Caller) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from madhura.ui.pages.habit_editor import HabitEditorSheet
+
+    ctx = ai.ctx
+    habit = ctx.repo.add_habit("Shower")
+    host = QWidget()
+    try:
+        sheet = HabitEditorSheet(ctx, habit, parent=host)
+        ai("save_habit", id=habit, time="07:30")
+        ai("set_what_if_i_dont", **{"for": "habit", "id": habit, "words": HAIR, "said_by_the_user": True})
+        sheet.cue_field.set_text("After waking up")
+        sheet.save()
+        saved = ctx.repo.get_habit(habit)
+        assert (saved.cue, saved.time, saved.fear) == ("After waking up", "07:30", HAIR)
+    finally:
+        host.deleteLater()

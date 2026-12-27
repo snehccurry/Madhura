@@ -998,3 +998,46 @@ def test_ctrl_n_from_other_page_focuses_task(focus: AppContext) -> None:  # noqa
     pump()
     assert win.current_page() == "focus"
     assert _card(focus).task_field.line_edit.hasFocus()
+
+
+def test_untouched_prefill_follows_length_and_project(focus: AppContext) -> None:  # noqa: F811
+    """An AI app (or the row's own badge) changes the goal the card already shows."""
+    task = focus.repo.add_task("Report", 25, "Work")
+    card = _card(focus)
+    card.prefill(focus.repo.get_task(task))
+    focus.repo.update_task(task, minutes=90, project="Clients")
+    focus.events.data_changed.emit("tasks")
+    assert (card.minutes(), card.project_field.text()) == (90, "Clients")
+    card.set_minutes(50)  # the user's own choice stays
+    focus.repo.update_task(task, minutes=30, project="Home")
+    focus.events.data_changed.emit("tasks")
+    assert (card.minutes(), card.project_field.text()) == (50, "Home")
+
+
+def test_firm_nudge_shows_the_users_words(focus: AppContext) -> None:  # noqa: F811
+    focus.settings.update(nudge_fear="A day gone")
+    view = _idle(focus)
+    view.set_nudge_banner(True)
+    assert view.nudge_fear.text() == "A day gone" and view.nudge_fear.isVisibleTo(view.banner_box)
+    view.set_nudge_banner(False)
+    assert not view.nudge_fear.isVisibleTo(view.banner_box)
+
+
+def test_removed_words_do_not_come_back(focus: AppContext) -> None:  # noqa: F811
+    task = focus.repo.add_task("Report", 25)
+    focus.repo.update_task(task, fear="They leave")
+    focus.engine.start("Report", 25, planned_task_id=task)
+    assert focus.engine.fear == "They leave"
+    focus.engine.finish()
+    focus.repo.update_task(task, fear=None)
+    focus.engine.start("Report", 25, planned_task_id=task)
+    assert focus.engine.fear is None
+
+
+def test_words_changed_during_a_session_show_at_once(focus: AppContext) -> None:  # noqa: F811
+    focus.engine.start("Report", 25)
+    view = page_of(focus).active_view
+    for words in ("New words", None):
+        focus.engine.set_fear(words)
+        focus.events.data_changed.emit("sessions")
+        assert (words or "") in view.fear_label.text() and view.fear_label.isVisibleTo(view.fear_label.parentWidget()) is bool(words)

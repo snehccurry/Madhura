@@ -72,6 +72,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--minimized", action="store_true", help="start hidden in the tray (or minimized)")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
     parser.add_argument("--mcp", action="store_true", help="connector for AI apps (MCP on stdin/stdout); they start it")
+    parser.add_argument("--data-dir", metavar="FOLDER", help="keep the data in FOLDER (like MADHURA_DATA_DIR)")
     # Hidden: headless completeness check of this install / frozen build (see madhura.selftest).
     parser.add_argument("--self-test", nargs="?", const="", default=None, metavar="REPORT", help=argparse.SUPPRESS)
     args, _unknown = parser.parse_known_args(list(argv))
@@ -342,7 +343,7 @@ def start_services(ctx: AppContext) -> None:
     ctx.settings.changed.connect(lambda key: watcher.check() if key == "day_start_hour" else None)
     watcher.start()
 
-    engine.restore()
+    engine.restore(carry_on=not ctx.flags.get("restored_backup"))
 
 
 def after_show(ctx: AppContext) -> None:
@@ -522,6 +523,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not argv_list:
         argv_list = [APP_NAME.lower()]
     args = parse_args(argv_list[1:])
+    if args.data_dir:
+        os.environ[paths.ENV_DATA_DIR] = os.path.abspath(args.data_dir)
     if args.mcp:
         from madhura.connector import server
 

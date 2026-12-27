@@ -785,3 +785,28 @@ def test_dialogs_are_monkeypatchable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
     assert dialogs.confirm(None, "t", "x") is True
 
+
+def test_news_waits_for_the_users_undo(qtbot) -> None:  # type: ignore[no-untyped-def]
+    host = ToastHost(_window(qtbot))
+    expired: list[int] = []
+    host.expired.connect(expired.append)
+    undone: list[int] = []
+    deleted = host.show("Task deleted", "info", "Undo", lambda: undone.append(1))
+    news = [host.show(f"Claude did {i}", wait=True) for i in range(5)]
+    assert host.current_token() == deleted and host.action_text() == "Undo"
+    assert expired == news[:2]  # only the newest few are worth reading later
+    host.trigger_action()
+    assert undone == [1] and host.current_token() == news[2] and host.text() == "Claude did 2"
+    host.show("Saved")  # the user's own next step comes first
+    assert host.text() == "Saved"
+    host.dismiss()
+    assert host.text() == "Claude did 3"
+    host.flush()
+    assert not host.is_showing() and sorted(expired)[-2:] == [news[4], host.show("x") - 1]
+
+
+def test_news_replaces_a_plain_toast(qtbot) -> None:  # type: ignore[no-untyped-def]
+    host = ToastHost(_window(qtbot))
+    host.show("Saved")
+    host.show("Claude added a goal", wait=True)
+    assert host.text() == "Claude added a goal"

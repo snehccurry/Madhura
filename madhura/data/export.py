@@ -154,8 +154,10 @@ def export_sessions_csv(
     return len(rows)
 
 
-def export_all_json(path: str | os.PathLike[str], repo: Any, *, exported_at: datetime | None = None) -> dict[str, int]:
-    """Write everything (``repo.export_dict()``) to *path* as pretty UTF-8 JSON.
+def export_all_json(
+    path: str | os.PathLike[str], repo: Any, *, settings: dict[str, Any] | None = None, exported_at: datetime | None = None
+) -> dict[str, int]:
+    """Write everything (``repo.export_dict()``, and *settings* when given) to *path* as pretty UTF-8 JSON.
 
     The document carries the metadata ``app``, ``version`` and ``exported_at`` (``exported_at``
     defaults to the repository clock's now). Returns ``{table: row count}``.
@@ -169,6 +171,8 @@ def export_all_json(path: str | os.PathLike[str], repo: Any, *, exported_at: dat
         data["exported_at"] = to_iso(repo.clock.now())
     ordered: dict[str, Any] = {"app": data.pop("app"), "version": data.pop("version"), "exported_at": data.pop("exported_at")}
     ordered.update(data)
+    if settings is not None:
+        ordered["settings"] = settings
 
     def write(fh: Any) -> None:
         json.dump(ordered, fh, ensure_ascii=False, indent=2, default=str)

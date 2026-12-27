@@ -52,7 +52,7 @@ from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.card import Card
 from madhura.ui.widgets.checkbox import Checkbox
 from madhura.ui.widgets.chips import ChipGroup
-from madhura.ui.widgets.fear_note import FEAR_LABEL
+from madhura.ui.widgets.fear_note import FEAR_LABEL, FearNote
 from madhura.ui.widgets.inputs import Stepper, TextField
 from madhura.ui.widgets.labels import Badge, Caption, ElidedLabel, Label, Micro
 from madhura.ui.widgets.list_row import ListRow
@@ -189,6 +189,9 @@ class PlanCard(Card):
         self._custom_minutes: int | None = None
         self._planned_task_id: int | None = None
         self._prefill_title: str | None = None
+        #: Length and project the prefill put on the card: until the user changes them they follow the goal.
+        self._prefill_minutes: int | None = None
+        self._prefill_project = ""
         self._draft_title: str | None = None  # the user's own text (cursor at the end on focus)
         self._last_project: dict[str, str] = {}
         self._picked_title: str | None = None  # completer row highlighted (keyboard pick)
@@ -622,6 +625,7 @@ class PlanCard(Card):
         self.project_field.set_text(task.project or "")
         self._set_fear(task.fear)
         self.set_minutes(task.minutes)
+        self._prefill_minutes, self._prefill_project = self.minutes(), self.project_field.text()
 
     def set_draft(self, title: str, minutes: int) -> None:
         """Fill the card with text the user typed elsewhere (the break's "Next block").
@@ -649,6 +653,12 @@ class PlanCard(Card):
         if task is not None and task.id == self._planned_task_id and task.title == self._prefill_title:
             if not self._fear_edited and self.fear_field.text() != (task.fear or ""):
                 self._set_fear(task.fear)  # written on the Up next row meanwhile
+            if self.minutes() == self._prefill_minutes != task.minutes:
+                self.set_minutes(task.minutes)
+                self._prefill_minutes = self.minutes()
+            if self.project_field.text() == self._prefill_project != (task.project or ""):
+                self.project_field.set_text(task.project or "")
+                self._prefill_project = self.project_field.text()
             return
         selected = self.task_field.line_edit.hasSelectedText()
         self.prefill(task)
@@ -1058,7 +1068,7 @@ class UpNextCard(Card):
         self._undo = undo or UndoQueue(ctx, self)
         self._fear_popover: Popover | None = None
         self._fear_editor: TextField | None = None
-        self._pending_delete: set[int] = set()
+        self._pending_delete = ctx.deleting_goals
         self._tasks: list[PlannedTask] = []
         self._add_minutes = DEFAULT_TASK_MINUTES
         self._menu: Menu | None = None
@@ -1897,11 +1907,13 @@ class IdleView(PageScroll):
         bl.setSpacing(12)
         self.nudge_banner = InlineBanner("accent", NUDGE_TEXT, icon="bell", parent=self.banner_box)
         self.nudge_banner.hide()
+        self.nudge_fear = FearNote(None, self.banner_box)
         self.carryover_banner = InlineBanner("info", "", icon="inbox", parent=self.banner_box)
         self.carryover_banner.set_actions([("Move to today", self.move_carryover_to_today), ("Dismiss", self.dismiss_carryover)])
         self.carryover_banner.hide()
         self.recap = self._make_recap()
         bl.addWidget(self.nudge_banner)
+        bl.addWidget(self.nudge_fear)
         bl.addWidget(self.carryover_banner)
         if self.recap is not None:
             bl.addWidget(self.recap)
@@ -2223,6 +2235,7 @@ class IdleView(PageScroll):
     def _refresh_nudge_banner(self) -> None:
         if not self._nudge_visible:
             self.nudge_banner.hide()
+            self.nudge_fear.set_text(None)
             self._sync_banner_box()
             return
         label, callback = self._primary_action()
@@ -2235,6 +2248,8 @@ class IdleView(PageScroll):
             ]
         )
         self.nudge_banner.show()
+        nudges = self._ctx.nudges
+        self.nudge_fear.set_text(nudges.fear() if nudges is not None else None)
         self._sync_banner_box()
 
     def _primary_action(self) -> tuple[str, Callable[[], object]]:

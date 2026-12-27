@@ -33,6 +33,7 @@ _MAX_TEXT = 420
 
 #: An action with this label is an undo: besides the click it runs on Ctrl+Z (⌘Z) while it shows.
 UNDO_TEXT = "Undo"
+_MAX_WAITING = 3
 
 _KIND_ICONS = {"success": "check_circle", "warning": "alert", "error": "alert", "danger": "alert"}
 
@@ -184,7 +185,9 @@ class ToastHost(QObject):
     centred on ``center_widget`` when given (the main window's page area, so a toast lines up
     with the page column rather than with page + sidebar).
 
-    ``show(...)`` returns a token. A new toast replaces the current one (which then *expires*).
+    ``show(...)`` returns a token. A new toast replaces the current one (which then *expires*),
+    except with ``wait=True`` while the current one offers an action: news from elsewhere must not
+    take the user's Undo away, so it is shown afterwards.
     Hovering pauses the countdown. A toast shown while the window is hidden or minimized (e.g.
     the "finished while Madhura was closed" notice at an autostart into the tray) waits: its
     countdown starts when the window is next shown. Signals: ``expired(int token)`` (timeout,
@@ -215,6 +218,7 @@ class ToastHost(QObject):
         self._token = 0
         self._current: int | None = None
         self._callback: Callable[[], object] | None = None
+        self._waiting: list[tuple[int, str, str, int]] = []  # (token, text, kind, duration)
         self._anim: QPropertyAnimation | None = None
         self._undo_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Undo), parent_window)
         self._undo_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -235,12 +239,31 @@ class ToastHost(QObject):
         action_text: str | None = None,
         on_action: Callable[[], object] | None = None,
         duration_ms: int = 4000,
+        *,
+        wait: bool = False,
     ) -> int:
         """Show a toast and return its token. ``kind``: info | success | warning | error."""
-        if self._current is not None:
-            self._end(expired=True, animate=False)
         self._token += 1
         token = self._token
+        if wait and self._current is not None and (self._callback is not None or self._waiting):
+            self._waiting.append((token, text, kind, duration_ms))
+            while len(self._waiting) > _MAX_WAITING:
+                self.expired.emit(self._waiting.pop(0)[0])
+            return token
+        if self._current is not None:
+            self._end(expired=True, animate=False)
+        self._present(token, text, kind, action_text, on_action, duration_ms)
+        return token
+
+    def _present(
+        self,
+        token: int,
+        text: str,
+        kind: str,
+        action_text: str | None,
+        on_action: Callable[[], object] | None,
+        duration_ms: int,
+    ) -> None:
         self._current = token
         self._callback = on_action
         undo = bool(action_text == UNDO_TEXT and on_action is not None)
@@ -255,7 +278,12 @@ class ToastHost(QObject):
         self._held = not self.window_on_screen()
         if not self._held:
             self._start_countdown()
-        return token
+
+    def _show_waiting(self) -> None:
+        """Show what waited for the toast that just went."""
+        if self._waiting and self._current is None:
+            token, text, kind, duration_ms = self._waiting.pop(0)
+            self._present(token, text, kind, None, None, duration_ms)
 
     def window_on_screen(self) -> bool:
         """True while the host window is shown and not minimized."""
@@ -304,9 +332,13 @@ class ToastHost(QObject):
         """Expire the current toast now (animated)."""
         if self._current is not None:
             self._end(expired=True, animate=True)
+            self._show_waiting()
 
     def flush(self) -> None:
         """Expire the current toast synchronously (e.g. on quit, to commit undo-deletes)."""
+        waiting, self._waiting = self._waiting, []
+        for item in waiting:
+            self.expired.emit(item[0])
         if self._current is not None:
             self._end(expired=True, animate=False)
 
@@ -368,6 +400,7 @@ class ToastHost(QObject):
 
     def _expire_current(self) -> None:
         self._end(expired=True, animate=True)
+        self._show_waiting()
 
     def _start_countdown(self) -> None:
         self._clock.start()
@@ -388,6 +421,7 @@ class ToastHost(QObject):
         if cb is not None:
             cb()
         self.actioned.emit(token)
+        self._show_waiting()
 
     def _on_hover(self, inside: bool) -> None:
         if self._current is None:

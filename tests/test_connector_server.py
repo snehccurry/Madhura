@@ -209,3 +209,34 @@ def test_stopping_with_a_caller_still_connected(guard: SingleInstance, qtbot: An
     guard.release()
     qtbot.waitUntil(lambda: proc.poll() is not None, timeout=30_000)
     assert proc.communicate()[0].strip() == b"True"
+
+
+def test_a_custom_data_folder_is_part_of_the_command(octx: AppContext, guard: SingleInstance, qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """AI apps pass few variables on, so the connector gets the folder as an argument and still finds the open app."""
+    from madhura.connector import clients
+
+    octx.settings.update(connector_enabled=True)
+    guard.call_handler = ConnectorService(octx).handle
+    assert guard.listen()
+    monkeypatch.setenv("MADHURA_DATA_DIR", str(guard.lock_path.parent))
+    command = clients.server_command()
+    assert command[-3:] == ["--mcp", "--data-dir", str(guard.lock_path.parent)] and command[-1] in clients.command_text()
+    env = {k: v for k, v in os.environ.items() if k != "MADHURA_DATA_DIR"}
+    proc = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    proc.stdin.write((json.dumps(_call(1, "add_goals", goals=[{"title": "Found it"}])) + "\n").encode())
+    proc.stdin.close()
+    proc.stdin = None
+    qtbot.waitUntil(lambda: proc.poll() is not None, timeout=30_000)
+    out, err = proc.communicate()
+    assert proc.returncode == 0, err.decode()
+    assert json.loads(out)["result"]["isError"] is False
+    assert [t.title for t in octx.repo.tasks_for_date(octx.today())] == ["Found it"]
+
+
+def test_the_standard_data_folder_is_not_spelled_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from madhura.connector import clients
+
+    monkeypatch.delenv("MADHURA_DATA_DIR", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert clients.server_command()[-1] == "--mcp"

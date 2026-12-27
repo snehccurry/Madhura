@@ -485,8 +485,8 @@ class FocusEngine(QObject):
     def _own_words(self, title: str, planned_task_id: int | None) -> str | None:
         try:
             task = self._repo.get_task(planned_task_id) if planned_task_id is not None else None
-            if task is not None and task.fear:
-                return clean_fear(task.fear)
+            if task is not None:
+                return clean_fear(task.fear)  # empty on the goal: the user has none, or removed it
             return self._repo.fear_for_title(title)
         except sqlite3.Error:
             log.exception("Could not read the fear for a session")
@@ -802,12 +802,14 @@ class FocusEngine(QObject):
             self._persist(now)
         elif dt > SUSPEND_GAP_SECONDS:
             if state is EngineState.FOCUS:
-                at = self._away_since(self._last_poll)
-                at = self._last_poll if at is None else at
                 if self._auto_pause():
+                    at = self._away_since(self._last_poll)
+                    at = self._last_poll if at is None else at
                     self._suspend_to_paused(at, now - at, now)
                 else:
-                    self._carry_on(at, now)
+                    # Only the sleep itself goes. Time away before it is the user's to keep or
+                    # remove (AwayService asks once they are back).
+                    self._carry_on(self._last_poll, now)
                 return
             if state is EngineState.BREAK and self._break_start is not None:
                 if now >= self._break_start + self._break_total:
@@ -892,8 +894,11 @@ class FocusEngine(QObject):
                 )
                 log.info("Closed orphaned session %s as ended_early", row.id)
 
-    def restore(self) -> None:
-        """Resume from the persisted snapshot (call once at startup after services are connected)."""
+    def restore(self, *, carry_on: bool = True) -> None:
+        """Resume from the persisted snapshot (call once at startup after services are connected).
+
+        ``carry_on=False`` leaves a focus session paused where it was: the snapshot came with a
+        backup the user restored, so it can be days old."""
         if self._state is not EngineState.IDLE:
             log.warning("restore() ignored: engine already %s", self._state.value)
             return
@@ -980,14 +985,14 @@ class FocusEngine(QObject):
             ended = self._clock.now() - timedelta(seconds=max(0.0, now - completion))
             self._end_session(Outcome.COMPLETED, float(self._planned), now, ended_at=ended, restored=True)
             return
-        if gap <= RESTORE_RESUME_GAP_SECONDS:
+        if carry_on and gap <= RESTORE_RESUME_GAP_SECONDS:
             self._persist(now)
             self._bump()
             self._arm()
             self._emit_state()
             self._emit_tick()
             return
-        if not self._auto_pause():
+        if carry_on and not self._auto_pause():
             self._carry_on(last_alive, now)
             return
         self._focused_before = min(float(self._planned), focused_at_death)

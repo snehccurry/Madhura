@@ -333,7 +333,7 @@ class MainWindow(QMainWindow):
         return self.toasts.show(text, kind, action_text, on_action, duration_ms)
 
     def _on_event_toast(self, text: str, kind: str) -> None:
-        self.show_toast(text, kind)
+        self.toasts.show(text, kind, wait=True)
 
     def flush_toasts(self) -> None:
         """Expire the visible toast now (commits pending undo-deletes; used on quit)."""
@@ -346,18 +346,23 @@ class MainWindow(QMainWindow):
             hook(bool(visible))
 
     def quit_app(self) -> None:
-        """Quit: confirm when a session would be paused without a tray, pause FOCUS, then quit."""
+        """Quit, asking first when a session runs and there is no tray to close to. The session
+        carries on at the next start without the time in between, or waits paused when the user
+        lets Madhura pause sessions (``auto_pause``)."""
         engine = self._ctx.engine
+        pauses = bool(self._ctx.settings.get("auto_pause")) or str(engine.state) == "paused"
         if not self._ctx.tray_available and engine.is_active and not self._quitting:
             ok = dialogs.confirm(
                 self if self.isVisible() else None,
-                "Quit and pause your session?",
-                f"Madhura will pause “{engine.task}” and keep it for when you come back.",
+                "Quit and pause your session?" if pauses else "Quit during your session?",
+                f"Madhura will pause “{engine.task}” and keep it for when you come back."
+                if pauses
+                else f"“{engine.task}” carries on when you open Madhura again. The time in between isn't counted.",
                 "Quit",
             )
             if not ok:
                 return
-        if str(engine.state) == "focus":
+        if pauses and str(engine.state) == "focus":
             engine.pause()
         self._quitting = True
         self._ctx.flags["quitting"] = True

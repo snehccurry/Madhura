@@ -400,7 +400,7 @@ def test_sleep_carries_on_and_says_so(focus: AppContext) -> None:  # noqa: F811
     focus.engine.poll()
     assert str(focus.engine.state) == "focus"
     assert page.away_banner_visible()
-    assert page.away_banner.text() == "Your session carried on. The 2h your computer was off or asleep isn't counted."
+    assert page.away_banner.text() == "Your session carried on. The 2h your computer was asleep or Madhura was closed isn't counted."
     assert page.away_banner.action_buttons() == []
     page.away_banner.dismiss()
     assert not page.away_banner_visible()

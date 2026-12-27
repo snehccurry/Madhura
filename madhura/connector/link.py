@@ -124,6 +124,8 @@ def open_madhura() -> bool:
     try:
         if sys.platform == "win32":
             if _in_store_package():
+                if paths.custom_data_dir() is not None:
+                    return False  # Explorer can't pass the folder on, and the wrong plan would open
                 # Explorer starts it as the user would, outside the Store app's package.
                 explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
                 subprocess.Popen([explorer, sys.executable], env=env, close_fds=True)

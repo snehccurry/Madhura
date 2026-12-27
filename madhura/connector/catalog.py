@@ -149,12 +149,13 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "Save the user's own \"What if I don't?\"",
         "Save what the user says will happen if they skip something. Madhura shows it with every reminder about it. The words"
         " must be the user's own, exactly as they said or typed them in this conversation. If they have not said any, ask them"
-        " and stop: never write, suggest, complete, reword or translate one, even when asked to make one up. \"\" clears it.",
+        " and stop: never write, suggest, complete, reword or translate one, even when asked to make one up. \"\" removes it, only"
+        " when the user asks for that.",
         {
             "for": {"type": "string", "enum": ["goal", "habit", "session", "nudges"], "description": "session: the running one. nudges: anything without its own."},
             "id": {**_ID, "description": "The goal or habit id."},
             "words": {"type": "string", "maxLength": 160},
-            "said_by_the_user": {"type": "boolean", "description": "true only if these are the user's own words."},
+            "said_by_the_user": {"type": "boolean", "description": "true only if these are the user's own words, or the user asked to remove them."},
         },
         ("for", "words", "said_by_the_user"),
         idempotent=True,

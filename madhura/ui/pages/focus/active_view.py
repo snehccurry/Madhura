@@ -1040,6 +1040,8 @@ class ActiveView(QWidget):
         if kind in ("checkins", "all") and self._mode == "focus":
             self.checkin_strip.reload_counts()
             self.checkin_strip.refresh_status()
+        if kind in ("tasks", "sessions", "all") and self._mode == "focus":
+            self._sync_fear()  # written or removed meanwhile, for example from an AI app
         if kind in ("tasks", "all") and self._mode == "break":
             self._prefill_next_block(force=False)
 

@@ -264,3 +264,15 @@ def test_restore_twice_is_ignored(engine, fresh, fake_clock) -> None:
     rec = Recorder(restored)
     restored.restore()
     assert rec.events == []
+
+
+def test_a_session_from_a_restored_backup_waits_paused(engine, fresh, repo, fake_clock) -> None:
+    sid = crash_during_focus(engine, fake_clock)
+    fake_clock.advance(5 * 86400)
+    restored = fresh()
+    restored.restore(carry_on=False)
+    assert restored.state is EngineState.PAUSED and restored.session_id == sid
+    assert restored.focused_seconds == pytest.approx(600)
+    fake_clock.advance(600)
+    restored.poll()
+    assert restored.focused_seconds == pytest.approx(600)

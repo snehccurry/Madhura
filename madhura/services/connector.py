@@ -11,7 +11,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -155,7 +155,14 @@ class ConnectorService:
         """Refresh the open views, and tell the user who did what."""
         self._ctx.events.data_changed.emit(kind)
         if what:
-            self._ctx.events.toast.emit(f"{self._client} {what}", "info")
+            self._tell(what)
+
+    def _tell(self, what: str) -> None:
+        self._ctx.events.toast.emit(f"{self._client} {what}", "info")
+
+    def _goals(self, tasks: Iterable[PlannedTask]) -> list[PlannedTask]:
+        """*tasks* without the ones the user just deleted (their Undo is still open)."""
+        return [t for t in tasks if t.id not in self._ctx.deleting_goals]
 
     # ------------------------------------------------------------------ lookups
     def _day(self, args: Mapping[str, Any]) -> date:
@@ -179,7 +186,7 @@ class ConnectorService:
     def _goal(self, args: Mapping[str, Any], key: str = "id") -> PlannedTask:
         goal_id = _whole(args, key, 1, 2**53, required=True)
         task = self._ctx.repo.get_task(goal_id or 0)
-        if task is None:
+        if task is None or not self._goals([task]):
             raise _Refused(f"There is no goal {goal_id}. Call get_day for the current ids.")
         return task
 
@@ -243,7 +250,7 @@ class ConnectorService:
         focused = analytics.total_seconds(sessions)
         if d == today and str(ctx.engine.state) in _RUNNING:
             focused += int(ctx.engine.focused_seconds)
-        goals = repo.tasks_for_date(d)
+        goals = self._goals(repo.tasks_for_date(d))
         habits = [h for h in repo.habits() if hcore.is_scheduled(h, d)]
         habits.sort(key=lambda h: hcore.sort_key(h, day_start_hour=dsh))
         logs = {lg.habit_id: lg for lg in repo.habit_logs_for_date(d)}
@@ -270,7 +277,7 @@ class ConnectorService:
             out["planned_minutes_left"] = planned
         if d == today:
             out["session"] = self._session_out()
-            earlier = repo.unfinished_before(today)
+            earlier = self._goals(repo.unfinished_before(today))
             if earlier:
                 out["unfinished_from_earlier"] = [self._goal_out(t, with_date=True) for t in earlier[-30:]]
             thoughts = repo.open_captures()
@@ -386,6 +393,8 @@ class ConnectorService:
         moved = args.get("date") is not None and self._day(args) != task.plan_date
         if not fields and done is None and not moved:
             raise _Refused("Nothing to change: send at least one field.")
+        if moved and self._day(args) < self._ctx.today() and not (task.done if done is None else done):
+            raise _Refused("That day is over. Goals go on today or a later day.")
         with repo.transaction():
             if fields:
                 repo.update_task(task.id, **fields)
@@ -410,7 +419,7 @@ class ConnectorService:
         wanted = list(dict.fromkeys(ids))
         repo.reorder_tasks(wanted + [i for i in current if i not in set(wanted)])
         self._changed("tasks", "put your goals in order")
-        return {"date": to_date_str(d), "goals": [self._goal_out(t) for t in repo.tasks_for_date(d)]}
+        return {"date": to_date_str(d), "goals": [self._goal_out(t) for t in self._goals(repo.tasks_for_date(d))]}
 
     def _delete_goal(self, args: Mapping[str, Any]) -> dict[str, Any]:
         task = self._goal(args)
@@ -441,7 +450,7 @@ class ConnectorService:
         at = fields.get("time", habit.time if habit is not None else None)
         if fields.get("reminder") and not at:
             raise _Refused("A reminder needs a time.")
-        if not at and (habit is not None and habit.reminder):
+        if "time" in fields and not at and habit is not None and habit.reminder:
             fields["reminder"] = False
         if habit is None:
             fields.pop("archived", None)
@@ -491,12 +500,16 @@ class ConnectorService:
         words = _text(args, "words", FEAR_MAX)
         if words is None:
             raise _Refused("words is missing.")
-        if words and _flag(args, "said_by_the_user") is not True:
-            raise _Refused("Only the user writes these. Ask them what happens if they skip it, then save exactly what they say.")
+        if _flag(args, "said_by_the_user") is not True:
+            if words:
+                raise _Refused("Only the user writes these. Ask them what happens if they skip it, then save exactly what they say.")
+            raise _Refused("Only the user removes these. Ask them first.")
         fear = clean_fear(words)
         ctx, target = self._ctx, args.get("for")
+        before: str | None = None
         if target == "goal":
             task = self._goal(args)
+            before = task.fear
             ctx.repo.update_task(task.id, fear=fear)
             if str(ctx.engine.state) in _RUNNING and ctx.engine.planned_task_id == task.id:
                 ctx.engine.set_fear(fear)
@@ -504,19 +517,27 @@ class ConnectorService:
             name = task.title
         elif target == "habit":
             habit = self._habit(args)
+            before = habit.fear
             ctx.repo.update_habit(habit.id, fear=fear)
             self._changed("habits")
             name = habit.name
         elif target == "session":
+            before = ctx.engine.fear
             if not ctx.engine.set_fear(fear):
                 raise _Refused("No session is running.")
             self._changed("sessions")
             name = ctx.engine.task or ""
         elif target == "nudges":
+            before = clean_fear(ctx.settings.get("nudge_fear"))
             ctx.settings.update(nudge_fear=fear or "")
             name = "everything without its own"
         else:
             raise _Refused("for must be goal, habit, session or nudges.")
+        # The words themselves: the user sees at once if they aren't theirs, or what went away.
+        if fear:
+            self._tell(f"saved your words: “{fear}”")
+        elif before:
+            self._tell(f"removed your words: “{before}”")
         return {"for": name, "what_if_i_dont": fear}
 
     # ================================================================== focus
@@ -551,23 +572,27 @@ class ConnectorService:
                 started = engine.start_break(minutes)
             if not started:
                 raise _Refused("The break didn't start. In strict mode, today's rest may be used up.")
+            self._tell(f"started a {minutes}-minute break")
             return {"state": "break", "minutes": minutes}
         if state not in _RUNNING:
             raise _Refused("No session is running.")
         if action == "pause":
             if state == "focus":
                 engine.pause()
+                self._tell("paused your session")
         elif action == "resume":
             if state == "paused":
                 engine.resume()
+                self._tell("resumed your session")
         elif action == "add_minutes":
             minutes = _whole(args, "minutes", 1, _BREAK_MAX, required=True)
             if not engine.extend(minutes or 0):
                 raise _Refused("A session can't be longer than 8 hours.")
+            self._tell(f"added {minutes} min to your session")
         elif action == "finish":
             title, focused = engine.task, engine.focused_seconds
             outcome = engine.finish()
-            self._changed("sessions")
+            self._changed("sessions", f"finished “{(title or '')[:40]}”")
             return {"finished": title, "focused_minutes": _minutes(focused), "saved": outcome != "abandoned"}
         else:
             raise _Refused("action must be pause, resume, add_minutes, finish or start_break.")

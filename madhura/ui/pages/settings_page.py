@@ -21,6 +21,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -664,7 +665,7 @@ class SettingsPage(PageScroll):
                 client.set(connect)
             except clients.ClientError as exc:
                 error = str(exc)
-            except OSError:
+            except Exception:  # noqa: BLE001 - whatever is in that file, the button must come back
                 log.exception("Could not change the settings of %s", client.name)
                 error = f"Couldn't change the settings of {client.name}."
             try:
@@ -789,7 +790,7 @@ class SettingsPage(PageScroll):
         try:
             from madhura.data import export
 
-            export.export_all_json(path, self._ctx.repo)
+            export.export_all_json(path, self._ctx.repo, settings=asdict(self._ctx.settings.settings))
         except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
             log.exception("Export failed")
             reason = getattr(exc, "strerror", None) or "the file couldn't be written"

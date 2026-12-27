@@ -890,9 +890,30 @@ def test_sleep_never_pauses_the_session_unless_asked(journey: Journey) -> None:
 # =========================================================================== (g) quit + restore
 
 
-def test_quit_mid_session_then_restore_paused_on_next_launch(journey: Journey) -> None:
+def test_quit_mid_session_carries_on_at_the_next_launch(journey: Journey) -> None:
     j = journey
     j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False)
+    ctx = j.boot()
+    sid = _lock_in(j, "Refactor the session repository", 45)
+    j.advance(10 * 60, 30)
+    j.qtbot.keyClick(j.window, Qt.Key.Key_Q, Qt.KeyboardModifier.ControlModifier)
+    assert j.quits == 1 and str(ctx.engine.state) == "focus"
+    ctx2 = j.restart(after_seconds=20 * 60)
+    engine = ctx2.engine
+    assert str(engine.state) == "focus" and engine.session_id == sid
+    assert abs(engine.focused_seconds - 10 * 60) < 31  # nothing for the 20 minutes it was closed
+    _settle_session(j)
+    assert "carried on" in j.focus_page.away_banner.text()
+    j.advance_until(lambda: str(engine.state) == "idle", 36 * 60, 30)
+    session = ctx2.repo.get_session(sid)
+    assert str(session.outcome) == "completed" and session.focused_seconds == 45 * 60
+    assert session.paused_seconds >= 20 * 60 - 31
+    j.assert_clean()
+
+
+def test_quit_mid_session_with_pausing_on_restores_paused(journey: Journey) -> None:
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False, auto_pause=True)
     ctx = j.boot()
     sid = _lock_in(j, "Refactor the session repository", 45)
     j.advance(10 * 60, 30)

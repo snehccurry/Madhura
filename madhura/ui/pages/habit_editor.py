@@ -459,6 +459,7 @@ class HabitEditorSheet(SheetContent):
         self.add_footer_button(self.save_button, primary=True)
 
         self._load()
+        self._opened = self.values()
         if self._habit is None:
             self.apply_preset(preset if preset is not None else prefill)
 
@@ -687,7 +688,10 @@ class HabitEditorSheet(SheetContent):
             hid = ctx.repo.add_habit(**data)
         else:
             hid = self._habit.id
-            ctx.repo.update_habit(hid, **data)
+            # Only what was changed here: the rest may have changed meanwhile, from an AI app or a reminder.
+            changed = {k: v for k, v in data.items() if v != self._opened[k]}
+            if changed:
+                ctx.repo.update_habit(hid, **changed)
         self._saved_id = hid
         ctx.events.data_changed.emit("habits")
         if data["focus_minutes"] and ctx.habit_reminders is not None:

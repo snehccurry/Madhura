@@ -135,3 +135,9 @@ def test_json_default_exported_at_uses_repo_clock(repo: Repository, tmp_path: Pa
     export.export_all_json(path, repo)
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["exported_at"] == fake_clock.now().replace(microsecond=0).isoformat()
+
+
+def test_json_can_hold_the_settings(repo: Repository, tmp_path: Path) -> None:
+    path = tmp_path / "all.json"
+    export.export_all_json(path, repo, settings={"nudge_fear": "A day gone"})
+    assert json.loads(path.read_text(encoding="utf-8"))["settings"] == {"nudge_fear": "A day gone"}
