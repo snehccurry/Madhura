@@ -142,6 +142,7 @@ MODULES: tuple[str, ...] = (
     "madhura.ui.widgets.list_row",
     "madhura.ui.widgets.menu",
     "madhura.ui.widgets.month_picker",
+    "madhura.ui.widgets.person",
     "madhura.ui.widgets.page",
     "madhura.ui.widgets.popover",
     "madhura.ui.widgets.popup",

@@ -89,7 +89,7 @@ SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 
 _ROW_HEIGHT = 30
 _GROUP_GAP = 16
-_COLUMNS = 2
+_COLUMNS = 3
 
 
 def _balanced_columns(groups: tuple[tuple[str, tuple[tuple[str, str], ...]], ...], count: int) -> list[list[int]]:
@@ -128,17 +128,17 @@ class _ShortcutRow(QWidget):
 
 
 class ShortcutsSheet(SheetContent):
-    """Shortcut rows with key caps, grouped (General · Focus session · Up next · Habits ·
-    Insights) in two balanced columns."""
+    """Shortcut rows with key caps, grouped (General · Focus session · Up next · Plan · Habits ·
+    Insights) in three balanced columns."""
 
-    sheet_width = 640
+    sheet_width = 840
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.set_title("Keyboard shortcuts")
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(40)
+        columns.setSpacing(32)
         self.rows: list[_ShortcutRow] = []
         for group_indexes in _balanced_columns(SHORTCUT_GROUPS, _COLUMNS):
             col = QVBoxLayout()

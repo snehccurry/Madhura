@@ -124,7 +124,7 @@ _SETTING_SECTIONS: dict[str, tuple[str, ...]] = {
     "checkin_enabled": ("plan",),
     "checkin_interval_minutes": ("plan",),
     "checkin_interval_seconds": ("plan",),
-    "time_format": ("plan", "today", "nudge"),
+    "time_format": ("plan", "upnext", "today", "nudge"),
     "daily_goal_minutes": ("header",),
     "work_days": ("header",),
     "day_start_hour": SECTIONS,

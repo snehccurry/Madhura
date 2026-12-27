@@ -16,6 +16,7 @@ from madhura.ui.pages.focus_page import FocusPage
 from madhura.ui.pages.habit_editor import HabitEditorSheet
 from madhura.ui.pages.habits_page import HabitsPage
 from madhura.ui.pages.insights_page import InsightsPage
+from madhura.ui.pages.plan_page import PlanPage
 from madhura.ui.pages.settings_page import SettingsPage
 from madhura.ui.shortcuts_sheet import ShortcutsSheet
 from madhura.ui.widgets.sheet import SheetContent
@@ -48,6 +49,7 @@ def _activate(win: MainWindow) -> None:
 def test_pages_and_default_size(shell: AppContext) -> None:  # noqa: F811
     win = _win(shell)
     assert isinstance(win.pages["focus"], FocusPage)
+    assert isinstance(win.pages["plan"], PlanPage)
     assert isinstance(win.pages["habits"], HabitsPage)
     assert isinstance(win.pages["insights"], InsightsPage)
     assert isinstance(win.pages["settings"], SettingsPage)
@@ -59,9 +61,9 @@ def test_pages_and_default_size(shell: AppContext) -> None:  # noqa: F811
 def test_pages_are_built_on_first_use(shell: AppContext) -> None:  # noqa: F811
     win = _win(shell)
     pages = win.pages
-    assert list(pages) == ["focus", "habits", "insights", "settings"] and "settings" in pages
+    assert list(pages) == ["focus", "plan", "habits", "insights", "settings"] and "settings" in pages
     assert pages.is_built("focus")  # type: ignore[attr-defined]
-    assert not any(pages.is_built(k) for k in ("habits", "insights", "settings"))  # type: ignore[attr-defined]
+    assert not any(pages.is_built(k) for k in ("plan", "habits", "insights", "settings"))  # type: ignore[attr-defined]
     assert win.stack.count() == 1
     win.show_page("settings")
     assert pages.is_built("settings") and win.stack.currentWidget() is pages["settings"]  # type: ignore[attr-defined]
@@ -87,7 +89,7 @@ def test_navigation_paths_and_on_shown(shell: AppContext, qtbot) -> None:  # noq
 
 def test_ctrl_number_shortcuts(shell: AppContext) -> None:  # noqa: F811
     win = _win(shell)
-    for i, key in enumerate(("focus", "habits", "insights", "settings"), start=1):
+    for i, key in enumerate(("focus", "plan", "habits", "insights", "settings"), start=1):
         _shortcut(win, f"Ctrl+{i}").activated.emit()
         assert win.current_page() == key
     win.show_page("focus")

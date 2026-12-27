@@ -239,7 +239,10 @@ class MonthPicker(QWidget):
         self.grid.update()
 
     def set_cursor(self, d: date) -> None:
-        """Move the keyboard cursor to *d*, turning the page when needed."""
+        """Move the keyboard cursor to *d* (at most back to the minimum), turning the page when
+        needed."""
+        if self._minimum is not None:
+            d = max(d, self._minimum)
         self._cursor = d
         if (d.year, d.month) != (self._month.year, self._month.month):
             self.show_month(d)
