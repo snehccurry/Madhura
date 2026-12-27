@@ -54,6 +54,22 @@ def test_an_old_database_gains_the_column_and_keeps_its_rows(tmp_path: Path) -> 
         repo.close()
 
 
+def test_a_goal_can_have_a_person_and_a_time(repo: Repository) -> None:
+    from datetime import date
+
+    d1, d2 = date(2026, 10, 14), date(2026, 10, 15)
+    b = repo.add_task("Call", plan_date=d2, person=" Riya ", at="9:05")
+    a = repo.add_task("Write", plan_date=d1, person="Sam")
+    c = repo.add_task("Call again", plan_date=d2, person="riya")
+    assert [t.id for t in repo.tasks_between(d1, d2)] == [a, b, c]
+    assert (repo.get_task(b).person, repo.get_task(b).at) == ("Riya", "09:05")
+    assert [p.lower() for p in repo.people()] == ["riya", "sam"]
+    repo.update_task(b, person="", at=None)
+    assert (repo.get_task(b).person, repo.get_task(b).at) == (None, None)
+    with pytest.raises(ValueError):
+        repo.update_task(b, at="25:00")
+
+
 def test_repository_round_trip(repo: Repository) -> None:
     hid = repo.add_habit("Take meds", fear=f"  {HAIR}  ")
     tid = repo.add_task("Send invoice", fear=CLIENT)

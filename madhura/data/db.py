@@ -170,6 +170,9 @@ _V2 = [
     "ALTER TABLE habits ADD COLUMN fear TEXT",
     "ALTER TABLE tasks ADD COLUMN fear TEXT",
     "ALTER TABLE sessions ADD COLUMN fear TEXT",
+    # A goal can be with someone and start at a time ("HH:MM", from the logical day start).
+    "ALTER TABLE tasks ADD COLUMN person TEXT",
+    "ALTER TABLE tasks ADD COLUMN at TEXT",
 ]
 
 #: version → statements upgrading from version-1 to version.

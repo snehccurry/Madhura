@@ -5,6 +5,7 @@ Datetimes are naive local and stored as ``"YYYY-MM-DDTHH:MM:SS"``; dates as ``"Y
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -27,6 +28,7 @@ __all__ = [
     "from_date_str",
     "FEAR_MAX",
     "clean_fear",
+    "clean_time",
 ]
 
 
@@ -110,6 +112,21 @@ def clean_fear(text: object) -> str | None:
     return value[:FEAR_MAX].rstrip() or None
 
 
+_TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def clean_time(value: object) -> str | None:
+    """A planned start as it is stored ("HH:MM"); None when empty, ValueError when not a time."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if len(text) == 4 and text[1] == ":":
+        text = f"0{text}"
+    if not _TIME_RE.fullmatch(text):
+        raise ValueError(f"not a time: {value!r}")
+    return text
+
+
 # --------------------------------------------------------------------------- models
 
 
@@ -167,6 +184,10 @@ class PlannedTask:
     created_at: datetime
     completed_at: datetime | None = None
     fear: str | None = None
+    #: Who it is with or for (free text).
+    person: str | None = None
+    #: Planned start, "HH:MM" (None = any time that day).
+    at: str | None = None
 
 
 @dataclass

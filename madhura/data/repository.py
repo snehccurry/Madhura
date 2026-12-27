@@ -28,6 +28,7 @@ from madhura.core.models import (
     PlannedTask,
     Session,
     clean_fear,
+    clean_time,
     from_date_str,
     from_iso,
     to_date_str,
@@ -56,7 +57,7 @@ _SESSION_FIELDS = {
     "fear",
 }
 _SESSION_INT_FIELDS = {"planned_seconds", "focused_seconds", "paused_seconds"}
-_TASK_FIELDS = {"title", "project", "minutes", "plan_date", "position", "done", "created_at", "completed_at", "fear"}
+_TASK_FIELDS = {"title", "project", "minutes", "plan_date", "position", "done", "created_at", "completed_at", "fear", "person", "at"}
 _HABIT_FIELDS = {
     "name",
     "emoji",
@@ -245,6 +246,8 @@ class Repository:
             created_at=from_iso(row["created_at"]),  # type: ignore[arg-type]
             completed_at=from_iso(row["completed_at"]),
             fear=row["fear"],
+            person=row["person"],
+            at=row["at"],
         )
 
     @staticmethod
@@ -508,6 +511,8 @@ class Repository:
         plan_date: date | None = None,
         position: int | None = None,
         fear: str | None = None,
+        person: str | None = None,
+        at: str | None = None,
     ) -> int:
         """Add an Up next task (appended unless *position* given); returns its id."""
         title = (title or "").strip()
@@ -523,9 +528,19 @@ class Repository:
                     (to_date_str(d), int(position)),
                 )
             cur = self._exec(
-                "INSERT INTO tasks(title, project, minutes, plan_date, position, done, created_at, fear)"
-                " VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-                (title, _opt_str(project), int(minutes), to_date_str(d), int(position), to_iso(self._now()), clean_fear(fear)),
+                "INSERT INTO tasks(title, project, minutes, plan_date, position, done, created_at, fear, person, at)"
+                " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
+                (
+                    title,
+                    _opt_str(project),
+                    int(minutes),
+                    to_date_str(d),
+                    int(position),
+                    to_iso(self._now()),
+                    clean_fear(fear),
+                    _opt_str(person),
+                    clean_time(at),
+                ),
             )
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
@@ -536,6 +551,21 @@ class Repository:
             sql += " AND done = 0"
         sql += " ORDER BY position, id"
         return [self._task(r) for r in self._all(sql, (to_date_str(d),))]
+
+    def tasks_between(self, start_d: date, end_d: date) -> list[PlannedTask]:
+        """Tasks planned for ``start_d <= day <= end_d``, by day, then position."""
+        rows = self._all(
+            "SELECT * FROM tasks WHERE plan_date >= ? AND plan_date <= ? ORDER BY plan_date, position, id",
+            (to_date_str(start_d), to_date_str(end_d)),
+        )
+        return [self._task(r) for r in rows]
+
+    def people(self) -> list[str]:
+        """Names used on tasks, most recently used first (for completion)."""
+        rows = self._all(
+            "SELECT person, MAX(id) AS last FROM tasks WHERE person IS NOT NULL GROUP BY person COLLATE NOCASE ORDER BY last DESC"
+        )
+        return [r["person"] for r in rows]
 
     def get_task(self, task_id: int) -> PlannedTask | None:
         """Task by id, or None."""
@@ -548,6 +578,10 @@ class Repository:
             fields["project"] = _opt_str(fields["project"])
         if "fear" in fields:
             fields["fear"] = clean_fear(fields["fear"])
+        if "person" in fields:
+            fields["person"] = _opt_str(fields["person"])
+        if "at" in fields:
+            fields["at"] = clean_time(fields["at"])
         self._update("tasks", _TASK_FIELDS, task_id, fields)
 
     def delete_task(self, task_id: int) -> None:
