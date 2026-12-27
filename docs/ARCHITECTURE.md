@@ -258,6 +258,7 @@ Indexes: `sessions(started_at)`, `checkins(session_id)`, `checkins(at)`, `habit_
 `engine_snapshot`, `pending_complete`, `checkin_intro_seen`, `nudge_snooze_until`,
 `nudge_done_date`, `nudge_last_date`, `wrap_up_prompt_date`, `quiet_until`, `habit_snoozes`,
 `goal_reminder_later` (goals put off with "10 min later", with how often),
+`last_deleted_task` (so a new goal never gets the id of a deleted one),
 `pill_pos`, `window_geometry`, `goal_toast_date`, `carryover_dismissed`, `weekly_recap_seen`,
 `insights_range`, `tray_hint_shown`, `recovered_from`.
 
@@ -421,8 +422,8 @@ sheet (`ui/pages/goal_editor.py`) with the same values. The "What if I don't?" f
 or suggested: only the user writes it.
 
 **What is next.** `services/next_goal.py` picks one goal for every place that offers it (the summary
-sheet and panel, the break view, nudges): the goal after the one last completed today, otherwise the
-first unfinished one.
+sheet and panel, the break view, nudges, the plan card and the Plan page): the goal after the one last
+completed today, otherwise the first unfinished one.
 
 **Reminders** (`services/goal_reminders.py`, on when `goal_reminders` is) follow the habit reminders:
 
@@ -475,7 +476,7 @@ Madhura has four kinds of surfaces, each with its own rules:
 | **Sheet** (`widgets/sheet.py`) | inside the main window, over a dimmed backdrop | one at a time with a FIFO queue; traps Tab; <kbd>Esc</kbd> closes (unless not dismissible, like onboarding); <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the primary button; page shortcuts are disabled while open |
 | **Floating panel** (`widgets/popup.py`) | its own top-level window at the screen's bottom-right | check-in, nudge, away, habit and goal reminders, completion panel and the pill |
 | **Popover** (`widgets/popover.py`) | a small card anchored to a widget in the window | custom duration, emoji picker, month calendar, … |
-| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; deletes commit when the toast expires |
+| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; a deleted session is only removed when the toast expires, a goal at once (*Undo* puts it back) |
 
 `FloatingPanel` rules (the "never steal focus" promise):
 

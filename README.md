@@ -88,7 +88,7 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 
 - **Plan one block.** Name the task, pick 15m · 25m · 45m · 1h · 90m or a custom length (5–240 min) and optionally a project. The caption previews the block, e.g. *"Ends at 11:50 · check-ins every 7 min"*. Task and project names autocomplete from your history.
 - **Lock in** with the button, <kbd>Enter</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. By default the window then hides to the mini timer; set *After Lock in* to *Stay open* if you prefer to keep it in view.
-- **Up next** is today's short plan. Check items off, start one with a click, see the time and person of a planned goal, reorder with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> or move it to tomorrow. Unfinished items from earlier days can be carried over in one click. When a block ends, the next item is offered by name.
+- **Up next** is today's short plan. Check items off, start one with a click, see the time and person of a planned goal, reorder with <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> or move it to the next work day. Unfinished items from earlier days can be carried over in one click. When a block ends, the next item is offered by name.
 - **Today** lists every block you've finished with its focus score. The header shows a goal ring for your daily goal (2 h by default) and your day streak.
 - **Parking lot.** A stray thought mid-session? Press <kbd>C</kbd>, type it, and get back to work. Later, turn it into a task or clear it.
 - **Not a focus block?** Start a labelled *Break*, *Lunch*, *Meeting* or *Admin* block (15–60 min) so that time is accounted for too.
