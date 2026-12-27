@@ -46,9 +46,11 @@ from madhura.core.timefmt import (
     greeting,
     plan_heading,
 )
+from madhura.services.next_goal import next_goal
 from madhura.ui import fonts, icons, theme
+from madhura.ui.overlays.wrap_up import next_day_word
 from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
-from madhura.ui.widgets._common import elide
+from madhura.ui.widgets._common import elide, plain_tip
 from madhura.ui.widgets.banner import InlineBanner
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.card import Card
@@ -112,9 +114,9 @@ BREAK_DEFAULT_MINUTES = {"Break": 15, "Lunch": 45, "Meeting": 30, "Admin": 30}
 #: Section keys used for dirty tracking.
 SECTIONS = ("header", "plan", "upnext", "today", "parking", "banners", "nudge")
 _DATA_SECTIONS: dict[str, tuple[str, ...]] = {
-    "sessions": ("header", "today", "plan"),
+    "sessions": ("header", "today", "plan", "nudge"),
     "checkins": ("today",),
-    "tasks": ("upnext", "banners", "plan"),
+    "tasks": ("upnext", "banners", "plan", "nudge"),
     "captures": ("parking",),
     "all": SECTIONS,
 }
@@ -129,6 +131,7 @@ _SETTING_SECTIONS: dict[str, tuple[str, ...]] = {
     "work_days": ("header",),
     "day_start_hour": SECTIONS,
     "nudge_mode": ("nudge",),
+    "nudge_fear": ("nudge",),
 }
 
 
@@ -803,7 +806,8 @@ class _TaskRow(ListRow):
         self.title.setAccessibleName(task.title)
         when = self.when_text()
         planned = " · ".join(t for t in (when, f"with {task.person}" if task.person else "") if t)
-        self.setToolTip("\n".join(t for t in (task.title, planned, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "") if t))
+        tip = (task.title, planned, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "")
+        self.setToolTip(plain_tip("\n".join(t for t in tip if t)))
         who = elide(task.person or "", self.plan_label.fontMetrics(), _PERSON_MAX_WIDTH)
         self.plan_label.setText(" · ".join(t for t in (when, who) if t))
         for b in (self.start_button, self.more_button):
@@ -1088,9 +1092,9 @@ class _TaskList(QWidget):
 class UpNextCard(Card):
     """Today's planned tasks ("Up next"): rows, a permanent add row and keyboard control.
 
-    Deleting is undoable (the row disappears now; the database delete happens when the "Undo"
-    toast expires or on quit). Starting a row calls ``engine.start(title, minutes, project,
-    planned_task_id=id)``.
+    Deleting writes at once, like on the Plan page, so the task is gone for every page, reminder and
+    AI app; "Undo" in the toast puts it back in its old place. Starting a row calls
+    ``engine.start(title, minutes, project, planned_task_id=id)``.
     """
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None, *, undo: UndoQueue | None = None) -> None:
@@ -1099,7 +1103,6 @@ class UpNextCard(Card):
         self._undo = undo or UndoQueue(ctx, self)
         self._fear_popover: Popover | None = None
         self._fear_editor: TextField | None = None
-        self._pending_delete = ctx.deleting_goals
         self._tasks: list[PlannedTask] = []
         self._add_minutes = DEFAULT_TASK_MINUTES
         self._menu: Menu | None = None
@@ -1138,17 +1141,12 @@ class UpNextCard(Card):
     # ------------------------------------------------------------------ data
 
     def tasks(self) -> list[PlannedTask]:
-        """Tasks shown (unfinished by position, then done), excluding pending deletes."""
+        """Tasks shown (unfinished by position, then done)."""
         return list(self._tasks)
 
     def unfinished(self) -> list[PlannedTask]:
         """Shown tasks that are not done."""
         return [t for t in self._tasks if not t.done]
-
-    def first_unfinished(self) -> PlannedTask | None:
-        """First unfinished task for today (the prefill candidate)."""
-        rows = self.unfinished()
-        return rows[0] if rows else None
 
     def row_for(self, task_id: int) -> _TaskRow | None:
         """The row widget of ``task_id``."""
@@ -1157,10 +1155,6 @@ class UpNextCard(Card):
                 return row
         return None
 
-    def pending_deletes(self) -> set[int]:
-        """Ids hidden while their delete can still be undone."""
-        return set(self._pending_delete)
-
     def refresh(self) -> None:
         """Re-read today's tasks and rebuild the rows (deferred while a row is being edited)."""
         if self._editing:
@@ -1168,7 +1162,7 @@ class UpNextCard(Card):
             return
         self._deferred_refresh = False
         today = self._ctx.today()
-        all_tasks = [t for t in self._ctx.repo.tasks_for_date(today) if t.id not in self._pending_delete]
+        all_tasks = self._ctx.repo.tasks_for_date(today)
         undone = [t for t in all_tasks if not t.done]
         done = sorted((t for t in all_tasks if t.done), key=lambda t: (t.completed_at or t.created_at, t.id))
         self._tasks = undone + done
@@ -1277,13 +1271,16 @@ class UpNextCard(Card):
         return engine.start(task.title, task.minutes, task.project, planned_task_id=task.id)
 
     def delete_task(self, task_id: int) -> None:
-        """Hide the task now; delete it when the "Undo" toast goes."""
-        task = self._task(task_id)
-        if task is None or task_id in self._pending_delete:
+        """Delete the task; the toast's "Undo" puts it back where it was."""
+        repo = self._ctx.repo
+        task = repo.get_task(task_id)
+        if task is None:
             return
+        place = [t.id for t in repo.tasks_for_date(task.plan_date)].index(task_id)
         index = self.list.selected_index()
         had_focus = self.list.hasFocus()
-        self._pending_delete.add(task_id)
+        repo.delete_task(task_id)
+        self._changed()
         self.refresh()
         if had_focus:
             if self.list.rows:
@@ -1291,17 +1288,15 @@ class UpNextCard(Card):
             else:
                 self.focus_add_field()
 
-        def commit() -> None:
-            self._pending_delete.discard(task_id)
-            self._ctx.repo.delete_task(task_id)
-            self._changed()
-
         def undo() -> None:
-            self._pending_delete.discard(task_id)
+            with repo.transaction():
+                back = repo.restore_task(task)
+                repo.place_task(back, task.plan_date, place)
+            self._changed()
             self.refresh()
-            self.list.select_id(task_id)
+            self.list.select_id(back)
 
-        self._undo.push(f"Deleted {_quote(task.title, 32)}", commit, undo)
+        self._undo.push(f"Deleted {_quote(task.title, 32)}", lambda: None, undo)
 
     def move_to_tomorrow(self, task_id: int) -> date | None:
         """Move the task to the next work day (undoable). Returns the new date."""
@@ -1372,7 +1367,7 @@ class UpNextCard(Card):
             self.refresh()
 
     def open_menu(self, task_id: int, pos: QPoint | None = None) -> Menu | None:
-        """Show the ⋯ menu (Edit · Move to tomorrow · Delete) for a task."""
+        """Show the ⋯ menu (Edit · Move to the next work day · Delete) for a task."""
         row = self.row_for(task_id)
         task = self._task(task_id)
         if row is None or task is None:
@@ -1381,7 +1376,9 @@ class UpNextCard(Card):
         menu.add_action("Edit", lambda: self.begin_edit(task_id), icon="edit", shortcut_text="F2")
         if not task.done:
             menu.add_action("What if I don't?…", lambda: self.edit_fear(task_id), icon="flame")
-            menu.add_action("Move to tomorrow", lambda: self.move_to_tomorrow(task_id), icon="calendar")
+            today = self._ctx.today()
+            target = next_work_day(today, int(self._ctx.settings.get("work_days")))
+            menu.add_action(f"Move to {next_day_word(today, target)}", lambda: self.move_to_tomorrow(task_id), icon="calendar")
         menu.add_separator()
         menu.add_action("Delete", lambda: self.delete_task(task_id), icon="trash", shortcut_text="Del", danger=True)
         row.set_actions_pinned(True)
@@ -1417,7 +1414,8 @@ class UpNextCard(Card):
         save = Button("Save", "primary", size="sm", parent=content)
         buttons.addWidget(save)
         lay.addLayout(buttons)
-        pop = Popover(row.more_button, content, align="right")
+        # by the ⋯ button, but held by the row: the button hides when the list loses the focus
+        pop = Popover(row, content, align="right", anchor_rect=row.more_button.geometry())
 
         def commit() -> None:
             self._ctx.repo.update_task(task_id, fear=field.text())
@@ -1495,7 +1493,7 @@ class _SessionRow(QWidget):
         tip = [session.task, f"{span}" + (f" · {session.project}" if session.project else ""), caption]
         if session.note:
             tip.append(f"Note: {session.note}")
-        self.setToolTip("\n".join(tip))
+        self.setToolTip(plain_tip("\n".join(tip)))
         self.setAccessibleName(f"{start_text} {session.task}, {caption}")
 
     def rail_color(self) -> QColor:
@@ -1603,7 +1601,7 @@ class _CaptureRow(ListRow):
         self.check.setAccessibleName(f"Clear {name}")
         if self.title.full_text() != cap.text:
             self.title.set_text(cap.text)
-        self.setToolTip(cap.text)
+        self.setToolTip(plain_tip(cap.text))
         self.to_next.setAccessibleName(f"Move {name} to Up next")
 
     def _sync_action(self) -> None:
@@ -2100,7 +2098,7 @@ class IdleView(PageScroll):
                 self.plan_card.refresh()
             if "upnext" in dirty:
                 self.up_next.refresh()
-                self.plan_card.sync_prefill(self.up_next.first_unfinished())
+                self.plan_card.sync_prefill(next_goal(self._ctx))
             if "today" in dirty:
                 self.today_card.refresh()
             if "parking" in dirty:
@@ -2339,7 +2337,7 @@ class IdleView(PageScroll):
     # ------------------------------------------------------------------ flows
 
     def on_returned_to_idle(self, draft: tuple[str, int] | None = None) -> None:
-        """A session/break ended: prefill the plan card from Up next (else clear it).
+        """A session/break ended: prefill the plan card with the next goal (else clear it).
 
         *draft* — (title, minutes) the user typed into the break's "Next block" — is kept
         instead (see :meth:`PlanCard.set_draft`).
@@ -2351,7 +2349,7 @@ class IdleView(PageScroll):
         if draft is not None:
             self.plan_card.set_draft(*draft)
         else:
-            self.plan_card.prefill(self.up_next.first_unfinished())
+            self.plan_card.prefill(next_goal(self._ctx))
 
     def open_wrap_up(self) -> None:
         """Open the WrapUpSheet."""

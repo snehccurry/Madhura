@@ -682,9 +682,9 @@ class Shooter:
         idle, active = page.idle_view, page.active_view
         self.show_page("focus")
         self.activate()
-        first = idle.up_next.first_unfinished()
-        assert first is not None, "the demo data has an Up next item"
-        idle.up_next.start_task(first.id)
+        tasks = idle.up_next.unfinished()
+        assert tasks, "the demo data has an Up next item"
+        idle.up_next.start_task(tasks[0].id)
         self.pump(8)
 
         # 7 min: the inline check-in on the Focus page.

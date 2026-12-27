@@ -593,6 +593,7 @@ def test_focus_page_standalone_with_fake_window(qapp, data_dir, fake_clock, no_s
         fake.toast_actions[-1]()  # Undo
         assert [t.id for t in page.idle_view.up_next.tasks()] == [tid]
         page.idle_view.up_next.delete_task(tid)
+        assert ctx.repo.get_task(tid) is None
         page.idle_view.flush_pending()
         assert ctx.repo.get_task(tid) is None
         page.idle_view.open_wrap_up()

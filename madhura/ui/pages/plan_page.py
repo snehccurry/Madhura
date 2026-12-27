@@ -37,7 +37,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent, QPainter, QPaintEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -45,6 +45,7 @@ from madhura.core import chain
 from madhura.core.goal_text import QuickGoal
 from madhura.core.models import PlannedTask
 from madhura.core.timefmt import MONTHS_LONG, WEEKDAYS_LONG, fmt_date_long, fmt_date_short
+from madhura.services.next_goal import next_goal
 from madhura.ui import fonts
 from madhura.ui.pages._habit_kit import fmt_hhmm
 from madhura.ui.pages._plan_kit import (
@@ -526,10 +527,14 @@ class PlanPage(PageScroll):
         self._person_past = False
         self._all_loose = False
         self._line_at: tuple[date, int | None] | None = None
+        #: The goal the line stands above (None = the end): it stays there when others come and go.
+        self._line_before: int | None = None
         self._dirty = True
         self._goals: dict[int, PlannedTask] = {}
         self._days: dict[date, list[PlannedTask]] = {}
         self._loose: list[PlannedTask] = []
+        #: The goal of today marked "Next".
+        self._next: PlannedTask | None = None
         self._pool: dict[_Key, ChainRow] = {}
         self._menu: Menu | None = None
         self._popover: Popover | None = None
@@ -632,12 +637,10 @@ class PlanPage(PageScroll):
 
     def start_stop(self) -> _Key | None:
         """Where the keyboard starts: the next goal of today, else today, else the top."""
-        today = self.today()
-        goal = chain.next_goal(self._days.get(today, []))
-        if goal is not None:
-            return ("goal", goal.id)
+        if self._next is not None:
+            return ("goal", self._next.id)
         stops = self.chain.stops()
-        here = ("day", today.isoformat())
+        here = ("day", self.today().isoformat())
         return here if here in stops else (stops[0] if stops else None)
 
     def _load(self) -> None:
@@ -662,8 +665,20 @@ class PlanPage(PageScroll):
             for g in repo.tasks_between(self._first, self._last):
                 self._days[g.plan_date].append(g)
             loose = repo.unfinished_before(min(self._first, today)) if self._first <= today else []
+        if self._line_at is not None and self._line_at[1] is not None:
+            d, index = self._line_at
+            self._line_at = (d, chain.place_above([g.id for g in self.goals_of(d)], self._line_before, index))
+        self._next = self._next_today()
         self._loose = loose
         self._goals = {g.id: g for goals in self._days.values() for g in goals} | {g.id: g for g in loose}
+
+    def _next_today(self) -> PlannedTask | None:
+        """The goal every other place offers too (:func:`next_goal`). While a session runs the one
+        after it, and with the person filter the first one with that person."""
+        goals, engine = self.goals_of(self.today()), self._ctx.engine
+        if goals and self._person is None and not engine.is_active:
+            return next_goal(self._ctx)
+        return chain.next_goal(goals, engine.planned_task_id if engine.is_active else None)
 
     def refresh(self) -> None:
         """Read the goals again and update the rows in place."""
@@ -750,11 +765,10 @@ class PlanPage(PageScroll):
         whole = goals if person is None or not goals else self._ctx.repo.tasks_for_date(d)
         clash = chain.clashes(whole, self._ctx.day_start_hour()) if open_day else {}
         running = engine.planned_task_id if engine.is_active else None
-        upcoming = chain.next_goal(goals, running) if d == today else None
         rows: list[ChainRow] = [day_row]
         for g in goals:
             other = clash.get(g.id)
-            state = "done" if g.done else "now" if g.id == running else "next" if upcoming is not None and g.id == upcoming.id else "open"
+            state = "done" if g.done else "now" if g.id == running else "next" if self._next is not None and g.id == self._next.id else "open"
             rows.append(
                 self._goal_widget(
                     GoalModel(
@@ -958,9 +972,17 @@ class PlanPage(PageScroll):
     def _marks(self, first: date, last: date) -> set[date]:
         return {g.plan_date for g in self._ctx.repo.tasks_between(first, last)}
 
-    def _pick_date(self, anchor: QWidget, chosen: Callable[[date], None], *, value: date | None = None, minimum: date | None = None, align: str = "right") -> Popover:
+    def _pick_date(
+        self,
+        anchor: QWidget,
+        chosen: Callable[[date], None],
+        *,
+        value: date | None = None,
+        minimum: date | None = None,
+        anchor_rect: QRect | None = None,
+    ) -> Popover:
         picker = MonthPicker(self.today(), value, minimum=minimum, marks=self._marks)
-        pop = Popover(anchor, picker, align=align)
+        pop = Popover(anchor, picker, align="right", anchor_rect=anchor_rect)
 
         def picked(d: date) -> None:
             pop.dismiss()
@@ -1010,13 +1032,17 @@ class PlanPage(PageScroll):
         """Type a goal into the chain of *d* at *index* (None = the end)."""
         if d < self.today():
             return
-        self._line_at = (d, index)
+        self._put_line(d, index)
         if self._person is not None and d not in self._days:
             self._days[d] = []
         self.line.prepare(self._ctx.repo.people(), lambda at: fmt_hhmm(at, self._ctx.use_24h()), self._person)
         self.refresh()
         self.line.focus()
         self.reveal(self.line)
+
+    def _put_line(self, d: date, index: int | None) -> None:
+        self._line_at = (d, index)
+        self._line_before = next((g.id for g in self.goals_of(d)[index:]), None) if index is not None else None
 
     def insert_before(self, goal_id: int) -> None:
         """Type a goal into the link above *goal_id*."""
@@ -1069,8 +1095,8 @@ class PlanPage(PageScroll):
             return
         self.line.clear()
         if index is not None:  # keep typing right below the goal just added
-            ids = [g.id for g in self._ctx.repo.tasks_for_date(d)]
-            self._line_at = (d, ids.index(goal_id) + 1 if goal_id in ids else None)
+            ids = [g.id for g in self.goals_of(d)]
+            self._put_line(d, ids.index(goal_id) + 1 if goal_id in ids else None)
         self.line.prepare(self._ctx.repo.people(), lambda at: fmt_hhmm(at, self._ctx.use_24h()), self._person)
         self.refresh()
         self.chain.select(("goal", goal_id), reveal=False)
@@ -1309,10 +1335,14 @@ class PlanPage(PageScroll):
         row, goal = self.goal_row(goal_id), self._goals.get(int(goal_id))
         if row is None or goal is None:
             return None
-        anchor: QWidget = row.more_button if row.more_button is not None and row.more_button.isVisible() else row
-        return self._pick_date(anchor, lambda d: self._move_and_show(goal.id, d), value=goal.plan_date, minimum=self.today())
+        # by the ⋯ button, but held by the row: the button hides when the chain loses the focus
+        spot = row.more_button.geometry() if row.more_button is not None else None
+        return self._pick_date(row, lambda d: self._move_and_show(goal.id, d), value=goal.plan_date, minimum=self.today(), anchor_rect=spot)
 
     def _move_and_show(self, goal_id: int, d: date) -> None:
+        goal = self._ctx.repo.get_task(int(goal_id))
+        if goal is None or goal.plan_date == d:
+            return  # the day it is on already: it keeps its place
         if self._person is None and self._last < d <= self._last + timedelta(days=_NEAR_DAYS):
             self._last = d
         self.move_to(goal_id, d)

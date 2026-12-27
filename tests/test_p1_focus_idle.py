@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -21,7 +22,7 @@ from madhura.ui.pages.focus.idle_view import (
     TodayCard,
     UpNextCard,
 )
-from test_p1_support import TODAY, add_session, advance, focus, key, no_summary, page_of, pump, show, win_of  # noqa: F401
+from test_p1_support import TODAY, add_session, advance, choose, focus, key, no_summary, page_of, pump, show, win_of  # noqa: F401
 
 
 def _idle(ctx: AppContext) -> IdleView:
@@ -279,6 +280,30 @@ def test_prefill_after_session_from_first_unfinished(focus: AppContext) -> None:
     assert focus.engine.planned_task_id == first and focus.engine.planned_seconds == 45 * 60
 
 
+def test_a_skipped_goal_does_not_come_back_after_a_block(focus: AppContext) -> None:  # noqa: F811
+    """A is left undone, a block on B completes: the card goes on with C, like the summary, the
+    break and the nudges do, and a refresh doesn't put A back."""
+    a, b, c = (focus.repo.add_task(t, 25, plan_date=TODAY) for t in "ABC")
+    focus.events.data_changed.emit("tasks")
+    card, up = _card(focus), _up(focus)
+    up.list.setFocus()
+    up.list.select_id(b)
+    key(up.list, Qt.Key.Key_Return)
+    assert focus.engine.planned_task_id == b
+    advance(focus, 25 * 60 + 1)
+    focus.repo.set_task_done(b, True)
+    focus.events.data_changed.emit("tasks")
+    focus.engine.start_break(5)
+    advance(focus, 5 * 60 + 1)
+    pump()
+    assert page_of(focus).is_idle_shown()
+    assert card.task_field.text() == "C" and card.planned_task_id() == c
+    focus.events.data_changed.emit("tasks")
+    assert card.task_field.text() == "C"
+    up.toggle_done(c)
+    assert card.task_field.text() == "A" and card.planned_task_id() == a
+
+
 def test_prefill_empty_when_no_up_next(focus: AppContext) -> None:  # noqa: F811
     card = _card(focus)
     card.task_field.set_text("Session")
@@ -305,7 +330,7 @@ def test_untouched_prefill_follows_up_next(focus: AppContext) -> None:  # noqa: 
     repo.add_task("Second", 45, plan_date=TODAY)
     focus.events.data_changed.emit("tasks")
     card, up = _card(focus), _up(focus)
-    card.prefill(up.first_unfinished())
+    card.prefill(up.unfinished()[0])
     assert card.task_field.text() == "First"
     up.toggle_done(a)
     assert card.task_field.text() == "Second" and card.minutes() == 45
@@ -386,41 +411,30 @@ def test_start_ignored_for_done_or_active(focus: AppContext) -> None:  # noqa: F
     assert up.start_task(b) is None  # already running
 
 
-def test_delete_with_undo_and_commit(focus: AppContext) -> None:  # noqa: F811
+def test_delete_and_undo_bring_back_the_whole_goal(focus: AppContext) -> None:  # noqa: F811
     repo = focus.repo
     a = repo.add_task("Keep", plan_date=TODAY)
-    b = repo.add_task("Remove me", plan_date=TODAY)
+    b = repo.add_task("Remove me", 40, "Work", plan_date=TODAY, fear="They leave", person="Riya", at="15:00")
+    c = repo.add_task("Last", plan_date=TODAY)
     focus.events.data_changed.emit("tasks")
     up, win = _up(focus), win_of(focus)
-    up.delete_task(b)
-    assert [t.id for t in up.tasks()] == [a]
-    assert repo.get_task(b) is not None  # not deleted until the toast goes
+    before = repo.tasks_for_date(TODAY)
+    up.list.setFocus()
+    up.list.select_id(b)
+    key(up.list, Qt.Key.Key_Delete)
+    assert [t.id for t in up.tasks()] == [a, c] and up.list.selected_id() == c
+    assert repo.get_task(b) is None  # gone for every page, reminder and AI app at once
     assert win.toasts.text().startswith("Deleted") and win.toasts.action_text() == "Undo"
     win.toasts.trigger_action()
-    assert [t.id for t in up.tasks()] == [a, b] and repo.get_task(b) is not None
+    assert repo.tasks_for_date(TODAY) == before and up.list.selected_id() == b
     up.delete_task(b)
-    win.flush_toasts()  # quit / expiry commits
-    assert repo.get_task(b) is None
-    assert [t.id for t in up.tasks()] == [a]
-
-
-def test_delete_key_and_replacement_toast_commits(focus: AppContext) -> None:  # noqa: F811
-    repo = focus.repo
-    a = repo.add_task("One", plan_date=TODAY)
-    b = repo.add_task("Two", plan_date=TODAY)
-    focus.events.data_changed.emit("tasks")
-    up, win = _up(focus), win_of(focus)
-    up.list.setFocus()
-    up.list.select_id(a)
-    key(up.list, Qt.Key.Key_Delete)
-    assert repo.get_task(a) is not None and up.list.selected_id() == b
-    win.show_toast("Something else")  # replaces the undo toast → commit
-    assert repo.get_task(a) is None
+    win.flush_toasts()
+    assert repo.get_task(b) is None and [t.id for t in up.tasks()] == [a, c]
 
 
 def test_held_delete_key_deletes_one_task(focus: AppContext) -> None:  # noqa: F811
-    """Auto-repeat of a held Delete / Backspace is ignored (each repeat would commit the
-    previous delete by replacing its undo toast)."""
+    """Auto-repeat of a held Delete / Backspace is ignored (each repeat would delete one more and
+    replace the undo toast of the one before)."""
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QKeyEvent
 
@@ -437,7 +451,8 @@ def test_held_delete_key_deletes_one_task(focus: AppContext) -> None:  # noqa: F
     for k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
         QApplication.sendEvent(up.list, QKeyEvent(QEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier, "", True))
     assert [t.id for t in up.tasks()] == [b, c] and up.list.selected_id() == b
-    assert repo.get_task(a) is not None  # still undoable
+    win_of(focus).toasts.trigger_action()
+    assert [t.id for t in repo.tasks_for_date(TODAY)] == [a, b, c]
 
 
 def test_keyboard_selection_is_described_for_assistive_tech(focus: AppContext) -> None:  # noqa: F811
@@ -502,6 +517,25 @@ def test_move_to_tomorrow_skips_non_work_days(focus: AppContext) -> None:  # noq
     assert win_of(focus).toasts.text() == "Moved to Mon 19 Oct"
 
 
+def test_the_menu_names_the_day_it_moves_to(focus: AppContext) -> None:  # noqa: F811
+    focus.clock.set(datetime(2026, 10, 16, 10, 0))  # Friday
+    focus.events.day_changed.emit()
+    tid = focus.repo.add_task("Weekend-proof", plan_date=date(2026, 10, 16))
+    focus.events.data_changed.emit("tasks")
+    up = _up(focus)
+    up.list.setFocus()
+    key(up.list, Qt.Key.Key_Menu)
+    choose("Move to Monday")
+    assert focus.repo.get_task(tid).plan_date == date(2026, 10, 19)
+    focus.settings.update(work_days=127)
+    tid = focus.repo.add_task("Any day", plan_date=date(2026, 10, 16))
+    focus.events.data_changed.emit("tasks")
+    up.list.setFocus()
+    key(up.list, Qt.Key.Key_Menu)
+    choose("Move to tomorrow")
+    assert focus.repo.get_task(tid).plan_date == date(2026, 10, 17)
+
+
 def test_keyboard_navigation_enter_starts_and_down_reaches_add_row(focus: AppContext) -> None:  # noqa: F811
     repo = focus.repo
     a = repo.add_task("A", plan_date=TODAY)
@@ -561,8 +595,39 @@ def test_row_menu_actions(focus: AppContext) -> None:  # noqa: F811
     menu = up.open_menu(b)
     assert [act.text() for act in menu.actions() if not act.isSeparator()] == ["Edit", "Delete"]
     next(act for act in menu.actions() if act.text() == "Delete").trigger()
-    assert b in up.pending_deletes()
+    assert repo.get_task(b) is None
     menu.close()
+
+
+@pytest.mark.parametrize("how", ["menu key", "more button", "right click"])
+def test_what_if_i_dont_opens_from_the_menu_of_a_selected_row(focus: AppContext, how: str) -> None:  # noqa: F811
+    """The ⋯ button only shows on the selected row and goes when the field takes the focus."""
+    focus.repo.add_task("First", plan_date=TODAY)
+    tid = focus.repo.add_task("Report", plan_date=TODAY)
+    focus.events.data_changed.emit("tasks")
+    pump()
+    up = _up(focus)
+    row = up.row_for(tid)
+    page_of(focus).idle_view.ensureWidgetVisible(row)
+    if how == "menu key":
+        up.list.setFocus(Qt.FocusReason.TabFocusReason)
+        key(up.list, Qt.Key.Key_Down)
+        key(up.list, Qt.Key.Key_Menu)
+    else:
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(120, 20))
+        assert up.list.hasFocus() and row.is_selected() and row.more_button.isVisible()
+        if how == "more button":
+            QTest.mouseClick(row.more_button, Qt.MouseButton.LeftButton)
+        else:
+            row.customContextMenuRequested.emit(QPoint(120, 20))
+    choose("What if I don't?…")
+    field = up.fear_editor()
+    assert field is not None and field.isVisible() and field.line_edit.hasFocus()
+    QTest.keyClicks(field.line_edit, "The client leaves")
+    QTest.keyClick(field.line_edit, Qt.Key.Key_Return)
+    pump()
+    assert focus.repo.get_task(tid).fear == "The client leaves"
+    assert up.fear_editor() is None and up.list.hasFocus() and up.list.selected_id() == tid
 
 
 def test_task_minutes_badge_cycles(focus: AppContext) -> None:  # noqa: F811
@@ -695,6 +760,20 @@ def test_parking_lot_to_up_next_and_undo(focus: AppContext) -> None:  # noqa: F8
     assert [t.title for t in _up(focus).tasks()] == ["Look into flaky CI"]
     win_of(focus).toasts.trigger_action()
     assert focus.repo.tasks_for_date(TODAY) == [] and [c.id for c in focus.repo.open_captures()] == [cid]
+
+
+def test_a_name_with_brackets_reads_as_it_was_typed(focus: AppContext) -> None:  # noqa: F811
+    focus.repo.add_task("Fix the <br> tag", 25, "Web & app")
+    focus.repo.add_capture("Is <b> still used?")
+    focus.events.data_changed.emit("tasks")
+    focus.events.data_changed.emit("captures")
+    pump()
+    row, thought = _up(focus).list.rows[0], _idle(focus).parking_lot.rows()[0]
+    doc = QTextDocument()
+    doc.setHtml(row.toolTip())
+    assert doc.toPlainText() == "Fix the <br> tag\nWeb & app"
+    doc.setHtml(thought.toolTip())
+    assert doc.toPlainText() == "Is <b> still used?"
 
 
 def test_rows_are_updated_in_place_not_rebuilt(focus: AppContext) -> None:  # noqa: F811
@@ -1021,6 +1100,29 @@ def test_firm_nudge_shows_the_users_words(focus: AppContext) -> None:  # noqa: F
     assert view.nudge_fear.text() == "A day gone" and view.nudge_fear.isVisibleTo(view.banner_box)
     view.set_nudge_banner(False)
     assert not view.nudge_fear.isVisibleTo(view.banner_box)
+
+
+def test_the_firm_banner_follows_the_goals(focus: AppContext) -> None:  # noqa: F811
+    focus.settings.update(nudge_mode="firm", nudge_fear="A day gone")
+    invoice = focus.repo.add_task("Invoice", 25, plan_date=TODAY, fear="They leave")
+    gym = focus.repo.add_task("Gym", 30, plan_date=TODAY)
+    focus.events.data_changed.emit("tasks")
+    view, up = _idle(focus), _up(focus)
+    view.set_nudge_banner(True)
+    first = view.nudge_banner.action_buttons
+    assert first()[0].text() == "Start ‘Invoice’ · 25m" and view.nudge_fear.text() == "They leave"
+    up.edit_fear(invoice)
+    up.fear_editor().set_text("")
+    key(up.fear_editor().line_edit, Qt.Key.Key_Return)
+    assert view.nudge_fear.text() == "A day gone"
+    focus.settings.update(nudge_fear="")
+    assert not view.nudge_fear.text() and not view.nudge_fear.isVisibleTo(view.banner_box)
+    up.list.setFocus()
+    up.list.select_id(invoice)
+    key(up.list, Qt.Key.Key_Space)
+    assert first()[0].text() == "Start ‘Gym’ · 30m"
+    first()[0].click()
+    assert focus.engine.planned_task_id == gym
 
 
 def test_removed_words_do_not_come_back(focus: AppContext) -> None:  # noqa: F811

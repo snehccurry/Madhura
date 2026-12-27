@@ -44,6 +44,8 @@ log = logging.getLogger(__name__)
 
 ENGINE_SNAPSHOT_KEY = "engine_snapshot"
 RECOVERED_FROM_KEY = "recovered_from"
+#: The highest id of a deleted task (see ``Repository._new_task_id``).
+_LAST_DELETED_TASK = "last_deleted_task"
 
 _SESSION_FIELDS = {
     "task",
@@ -518,6 +520,14 @@ class Repository:
         row = self._one("SELECT MAX(position) AS p FROM tasks WHERE plan_date = ?", (to_date_str(d),))
         return 0 if row is None or row["p"] is None else int(row["p"]) + 1
 
+    def _new_task_id(self) -> int:
+        """An id no task ever had. SQLite gives the highest one out again once its task is deleted,
+        and a running session, a reminder, an open form or an AI app would take the new task for the
+        old one."""
+        row = self._one("SELECT (SELECT MAX(id) FROM tasks) AS here, (SELECT MAX(planned_task_id) FROM sessions) AS used")
+        known = (row["here"], row["used"]) if row is not None else ()
+        return 1 + max(int(self.kv_get(_LAST_DELETED_TASK) or 0), *(int(v or 0) for v in known))
+
     def add_task(
         self,
         title: str,
@@ -543,9 +553,10 @@ class Repository:
                     (to_date_str(d), int(position)),
                 )
             cur = self._exec(
-                "INSERT INTO tasks(title, project, minutes, plan_date, position, done, created_at, fear, person, at)"
-                " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
+                "INSERT INTO tasks(id, title, project, minutes, plan_date, position, done, created_at, fear, person, at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
                 (
+                    self._new_task_id(),
                     title,
                     _opt_str(project),
                     int(minutes),
@@ -608,19 +619,22 @@ class Repository:
         self._update("tasks", _TASK_FIELDS, task_id, fields)
 
     def delete_task(self, task_id: int) -> None:
-        """Delete a task."""
-        self._exec("DELETE FROM tasks WHERE id = ?", (int(task_id),))
+        """Delete a task. Its id is never given to another one."""
+        with self.transaction():
+            gone = self._exec("DELETE FROM tasks WHERE id = ?", (int(task_id),)).rowcount
+            if gone and int(task_id) > int(self.kv_get(_LAST_DELETED_TASK) or 0):
+                self.kv_set(_LAST_DELETED_TASK, int(task_id))
 
     def restore_task(self, task: PlannedTask) -> int:
         """Put a deleted task back exactly as it was (undo). Returns its id: the old one, or a new
-        one when that has been taken since."""
+        one when it is already back."""
         with self.transaction():
             free = self._one("SELECT 1 FROM tasks WHERE id = ?", (task.id,)) is None
             cur = self._exec(
                 "INSERT INTO tasks(id, title, project, minutes, plan_date, position, done, created_at, completed_at, fear, person, at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    task.id if free else None,
+                    task.id if free else self._new_task_id(),
                     task.title,
                     _opt_str(task.project),
                     int(task.minutes),
@@ -666,12 +680,15 @@ class Repository:
     def place_task(self, task_id: int, d: date, index: int | None = None) -> int | None:
         """Link a task into the chain of *d* at *index* (None = the end), moving it there from
         whatever day it was on. A task with a time lands at the nearest place that keeps the day's
-        times in order. Returns the index it got (None when the task is gone)."""
+        times in order; the others keep their order. Returns the index it got (None when the task is
+        gone)."""
         with self.transaction():
             task = self.get_task(task_id)
             if task is None:
                 return None
-            day = [t for t in self.tasks_for_date(d) if t.id != task.id]
+            rows = self._all("SELECT * FROM tasks WHERE plan_date = ? AND id != ? ORDER BY position, id", (to_date_str(d), task.id))
+            # sorted without the task: at its old place a new time would push the others around
+            day = self._in_chain_order([self._task(r) for r in rows])
             got = chain.slot(day, task.at, index, self._day_start())
             day.insert(got, task)
             for position, t in enumerate(day):

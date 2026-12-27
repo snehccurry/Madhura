@@ -8,18 +8,23 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QTextDocument
+from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractButton, QApplication
+from test_connector import Caller
 from test_h_support import TODAY, key, pump, win_of
-from test_shell_support import dispose_shell, make_shell
+from test_p1_support import choose, menu_closed
+from test_shell_support import advance, dispose_shell, make_shell
 
 from madhura.context import AppContext
 from madhura.core.clock import FakeClock
 from madhura.core.goal_text import QuickGoal
+from madhura.services.next_goal import next_goal
 from madhura.ui.pages.goal_editor import GoalEditorSheet
 from madhura.ui.pages.plan_page import DAYS_STEP, PlanPage
+from madhura.ui.widgets.fear_note import FEAR_LABEL
 from madhura.ui.widgets.month_picker import MonthPicker
 
 ALT = Qt.KeyboardModifier.AltModifier
@@ -57,6 +62,12 @@ def _titles(ctx: AppContext, d: date = TODAY) -> list[str]:
 
 def _shown(page: PlanPage, d: date = TODAY) -> list[str]:
     return [g.title for g in page.goals_of(d)]
+
+
+def _ai(ctx: AppContext) -> Caller:
+    """The AI app at the other end of the connector."""
+    ctx.settings.update(connector_enabled=True)
+    return Caller(ctx)
 
 
 def _toast_undo(ctx: AppContext) -> None:
@@ -177,6 +188,26 @@ def test_what_was_understood_can_be_taken_back(ctx: AppContext) -> None:
     assert goal.at is None and goal.title == "Watch 10:30 documentary"
 
 
+def test_what_was_understood_can_be_taken_back_with_the_keyboard(ctx: AppContext) -> None:
+    page = _page(ctx)
+    page.open_line(TODAY)
+    line = page.line
+    QTest.keyClicks(line.field.line_edit, "Watch 10:30 documentary")
+    for _ in range(3):
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+        if QApplication.focusWidget() is line.badges["at"]:
+            break
+    else:
+        raise AssertionError("Tab never reaches the tag")
+    assert line.badges["minutes"].focusPolicy() == Qt.FocusPolicy.NoFocus  # the usual length: nothing to take back
+    assert not line.badges["at"].grab().isNull()
+    QTest.keyClick(line.badges["at"], Qt.Key.Key_Space)
+    goal = line.goal()
+    assert (goal.at, goal.title) == (None, "Watch 10:30 documentary") and line.field.line_edit.hasFocus()
+    QTest.keyClick(line.field.line_edit, Qt.Key.Key_Return)
+    assert _titles(ctx) == ["Watch 10:30 documentary"]
+
+
 def test_insert_in_the_middle(ctx: AppContext) -> None:
     a, b, c = (_add(ctx, t) for t in "ABC")
     page = _page(ctx)
@@ -195,6 +226,56 @@ def test_insert_in_the_middle(ctx: AppContext) -> None:
     page.chain.select(("goal", c), keyboard=True)
     key(page.chain, Qt.Key.Key_A)
     assert page.line_place() == (TODAY, 5)
+
+
+def _type_before(page: PlanPage, goal_id: int, text: str) -> None:
+    """Press the "+" above a goal and type, without Enter."""
+    row = page.goal_row(goal_id)
+    assert row is not None
+    page.reveal(row)
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(30, 6))
+    QTest.keyClicks(page.line.field.line_edit, text)
+
+
+def test_the_line_stays_where_it_was_opened(ctx: AppContext) -> None:
+    a, b, c = (_add(ctx, t) for t in "ABC")
+    page, ai = _page(ctx), _ai(ctx)
+    _type_before(page, c, "X")
+    ai("delete_goal", id=a)
+    assert page.line_place() == (TODAY, 1)
+    ai("add_goals", goals=[{"title": "Early", "time": "05:00"}])
+    ai("order_goals", ids=[c, b])
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    above = _titles(ctx)
+    assert above.index("X") == above.index("C") - 1
+    QTest.keyClicks(page.line.field.line_edit, "Y")  # typing goes on right below, also after a change
+    ai("delete_goal", id=c)
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    after = _titles(ctx)
+    assert after.index("Y") == after.index("X") + 1
+
+
+def test_the_line_stays_put_when_a_delete_is_undone(ctx: AppContext) -> None:
+    a, _b, c = (_add(ctx, t) for t in "ABC")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", a), keyboard=True)
+    key(page.chain, Qt.Key.Key_Delete)
+    _type_before(page, c, "X")
+    _toast_undo(ctx)
+    key(page.line.field.line_edit, Qt.Key.Key_Return)
+    assert _titles(ctx) == ["A", "B", "X", "C"]
+
+
+def test_details_keep_the_place_of_the_line(ctx: AppContext) -> None:
+    a, _b, c = (_add(ctx, t) for t in "ABC")
+    page, ai = _page(ctx), _ai(ctx)
+    _type_before(page, c, "X")
+    page.line.details_button.click()
+    sheet = _editor(ctx)
+    ai("delete_goal", id=a)
+    sheet.save()
+    assert _titles(ctx) == ["B", "X", "C"]
 
 
 def test_a_goal_with_a_time_goes_where_its_time_says(ctx: AppContext) -> None:
@@ -258,6 +339,39 @@ def test_a_time_that_has_passed_is_shown_as_late(ctx: AppContext, fake_clock: Fa
     fake_clock.advance(45 * 60)
     page.on_shown()
     assert row.model.late
+
+
+def test_next_is_the_same_everywhere(ctx: AppContext) -> None:
+    """A was skipped and a block on B completed: C is next here too, like in the summary."""
+    a, b, c = (_add(ctx, t) for t in "ABC")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", b), keyboard=True)
+    key(page.chain, Qt.Key.Key_S)
+    advance(ctx, 25 * 60 + 1)
+    ctx.repo.set_task_done(b, True)
+    ctx.events.data_changed.emit("tasks")
+    win_of(ctx).show_page("plan")
+    pump(3)
+    states = [page.goal_row(g).model.state for g in (a, b, c)]  # type: ignore[union-attr]
+    assert states == ["open", "done", "next"]
+    assert page.start_stop() == ("goal", c) and next_goal(ctx).id == c  # type: ignore[union-attr]
+
+
+def test_a_name_with_brackets_reads_as_it_was_typed(ctx: AppContext) -> None:
+    gid = _add(ctx, "Fix <br> and <b> in the header", project="Web & app", fear="They leave <3")
+    page = _page(ctx)
+    row = page.goal_row(gid)
+    assert row is not None
+    doc = QTextDocument()
+    tip = row.toolTip()
+    assert GuiQt.mightBeRichText(tip)
+    doc.setHtml(tip)
+    lines = f"Fix <br> and <b> in the header\nWeb & app\n{FEAR_LABEL}: They leave <3"
+    assert doc.toPlainText() == lines
+    page.toggle_done(gid)  # a plain name stays plain
+    plain = page.goal_row(_add(ctx, "Reply a < b & c")) or page.refresh() or page.goal_row(gid + 1)
+    assert plain is not None and plain.toolTip() == "Reply a < b & c" and not GuiQt.mightBeRichText(plain.toolTip())
 
 
 # =========================================================================== moving
@@ -333,6 +447,112 @@ def test_move_to_a_picked_date(ctx: AppContext) -> None:
     pump(3)
     assert ctx.repo.get_task(gid).plan_date == TODAY + timedelta(days=12)  # type: ignore[union-attr]
     assert page.goal_row(gid) is not None  # the chain grew up to that day
+
+
+def _calendar(page: PlanPage) -> MonthPicker:
+    """The calendar on screen, with the keyboard in it."""
+    pump(3)
+    pop = page.popover()
+    assert pop is not None and pop.is_open()
+    picker = pop.content()
+    assert isinstance(picker, MonthPicker) and picker.grid.hasFocus()
+    return picker
+
+
+def test_move_to_a_date_with_the_keyboard(ctx: AppContext) -> None:
+    gid = _add(ctx, "A")
+    page = _page(ctx)
+    page.go_to(TODAY)
+    key(page.chain, Qt.Key.Key_Down)
+    assert page.chain.current() == ("goal", gid)
+    key(page.chain, Qt.Key.Key_Menu)
+    choose("Move to a date…")
+    grid = _calendar(page).grid
+    QTest.keyClick(grid, Qt.Key.Key_Right)
+    QTest.keyClick(grid, Qt.Key.Key_Return)
+    pump(3)
+    assert _titles(ctx, TOMORROW) == ["A"] and page.popover() is None
+    assert page.chain.hasFocus() and page.chain.current() == ("goal", gid)
+
+
+def test_move_to_a_date_with_the_mouse(ctx: AppContext) -> None:
+    gid = _add(ctx, "A")
+    page = _page(ctx)
+    row = page.goal_row(gid)
+    assert row is not None
+    QTest.mouseMove(row, row.card_rect().center().toPoint())
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.card_rect().center().toPoint())
+    assert page.chain.hasFocus() and row.more_button is not None and row.more_button.isVisible()
+    QTest.mouseClick(row.more_button, Qt.MouseButton.LeftButton)
+    menu = page.last_menu()
+    assert menu is not None
+    QApplication.sendEvent(row, QEvent(QEvent.Type.Leave))  # the pointer goes down to the menu's entry
+    action = next(a for a in menu.actions() if a.text() == "Move to a date…")
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+    menu_closed(win_of(ctx))
+    picker = _calendar(page)
+    QTest.mouseClick(picker.grid, Qt.MouseButton.LeftButton, pos=picker.grid.rect_of(TOMORROW).center().toPoint())
+    pump(3)
+    assert _titles(ctx, TOMORROW) == ["A"]
+
+
+def test_picking_the_day_it_is_on_changes_nothing(ctx: AppContext) -> None:
+    a = _add(ctx, "A")
+    _add(ctx, "B")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", a), keyboard=True)
+    key(page.chain, Qt.Key.Key_Menu)
+    choose("Move to a date…")
+    QTest.keyClick(_calendar(page).grid, Qt.Key.Key_Return)
+    pump(3)
+    assert _titles(ctx) == ["A", "B"] and page.popover() is None
+
+
+def test_a_goal_deleted_in_up_next_is_gone_here_too(ctx: AppContext) -> None:
+    _add(ctx, "A")
+    b = _add(ctx, "B", at="10:10", fear="It breaks")
+    _add(ctx, "C")
+    win = win_of(ctx)
+    page = _page(ctx)
+    win.show_page("focus")
+    pump(3)
+    up = win.pages["focus"].idle_view.up_next  # type: ignore[attr-defined]
+    up.list.setFocus()
+    up.list.select_id(b)
+    before = ctx.repo.get_task(b)
+    key(up.list, Qt.Key.Key_Delete)
+    win.show_page("plan")
+    pump(3)
+    assert _shown(page) == _titles(ctx) == ["A", "C"]
+    assert ctx.goal_reminders is not None
+    ctx.clock.advance(11 * 60)  # type: ignore[attr-defined]
+    assert ctx.goal_reminders.check() == [] and ctx.goal_reminders.shown_ids() == []
+    _toast_undo(ctx)
+    assert _shown(page) == ["A", "B", "C"] and ctx.repo.get_task(b) == before
+
+
+def test_deleting_the_goal_in_focus_ties_nothing_else_to_it(ctx: AppContext) -> None:
+    _add(ctx, "A")
+    report = _add(ctx, "Write report")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", report), keyboard=True)
+    key(page.chain, Qt.Key.Key_S)
+    win_of(ctx).show_page("plan")
+    page.chain.setFocus()
+    page.chain.select(("goal", report), keyboard=True)
+    key(page.chain, Qt.Key.Key_Delete)
+    milk = page.add_goal(TODAY, QuickGoal("Buy milk"))
+    assert milk is not None and milk != report
+    assert page.goal_row(milk).model.state != "now"  # type: ignore[union-attr]
+    advance(ctx, 25 * 60 + 1)
+    pump(3)
+    sheet = win_of(ctx).sheet_host.current()
+    assert sheet is not None and "Buy milk" not in " ".join(w.text() for w in sheet.findChildren(QAbstractButton))
+    sheet.close_sheet()
+    pump(3)
+    assert not any(g.done for g in ctx.repo.tasks_for_date(TODAY))
 
 
 def test_delete_and_undo_put_it_back_in_place(ctx: AppContext) -> None:
@@ -519,6 +739,154 @@ def test_editor_saves_every_field(ctx: AppContext) -> None:
     assert (goal.title, goal.plan_date, goal.at, goal.minutes) == ("Call the bank", TOMORROW, "15:30", 45)
     assert (goal.person, goal.project, goal.fear) == ("Riya", "Home", "They close the account")
     assert page.chain.current() == ("goal", gid)
+
+
+def _open_form(page: PlanPage, goal_id: int) -> GoalEditorSheet:
+    """Open a goal's form with Enter on its card."""
+    page.chain.setFocus()
+    page.chain.select(("goal", goal_id), keyboard=True)
+    key(page.chain, Qt.Key.Key_Return)
+    return _editor(page._ctx)  # noqa: SLF001
+
+
+def _save(ctx: AppContext) -> None:
+    """Enter in the name saves the form."""
+    key(_editor(ctx).title_field.line_edit, Qt.Key.Key_Return)
+    pump(4)
+    assert win_of(ctx).sheet_host.current() is None
+
+
+def test_the_form_keeps_what_was_saved_meanwhile(ctx: AppContext) -> None:
+    gid = _add(ctx, "Send teh invoice")
+    page, ai = _page(ctx), _ai(ctx)
+    sheet = _open_form(page, gid)
+    ai("change_goal", id=gid, date="tomorrow", time="15:00", minutes=50, person="Riya", project="Work")
+    words = "They'll find another freelancer"
+    ai("set_what_if_i_dont", **{"for": "goal", "id": gid, "words": words, "said_by_the_user": True})
+    sheet.title_field.set_text("Send the invoice")
+    _save(ctx)
+    goal = ctx.repo.get_task(gid)
+    assert goal is not None
+    assert (goal.title, goal.plan_date, goal.at, goal.minutes) == ("Send the invoice", TOMORROW, "15:00", 50)
+    assert (goal.person, goal.project, goal.fear) == ("Riya", "Work", words)
+    # what is changed in the form counts, and only that
+    sheet = _open_form(page, gid)
+    ai("change_goal", id=gid, minutes=30, person="Leo")
+    sheet.set_day(TODAY)
+    sheet.person_field.set_text("")
+    sheet.fear_field.set_text("I pay the rent late")
+    _save(ctx)
+    goal = ctx.repo.get_task(gid)
+    assert goal is not None
+    assert (goal.plan_date, goal.person, goal.minutes, goal.fear) == (TODAY, None, 30, "I pay the rent late")
+
+
+def test_a_goal_deleted_while_its_form_is_open_is_not_lost(ctx: AppContext) -> None:
+    _add(ctx, "First")
+    gid = _add(ctx, "Report", person="Riya", fear="The client leaves")
+    page, ai = _page(ctx), _ai(ctx)
+    sheet = _open_form(page, gid)
+    ai("delete_goal", id=gid)
+    ai("add_goals", goals=[{"title": "Something else"}])
+    sheet.title_field.set_text("Quarterly report")
+    _save(ctx)
+    assert sorted(_titles(ctx)) == ["First", "Quarterly report", "Something else"]
+    goal = next(g for g in page.goals_of(TODAY) if g.title == "Quarterly report")
+    assert (goal.person, goal.fear) == ("Riya", "The client leaves") and page.chain.current() == ("goal", goal.id)
+
+
+def test_new_words_reach_the_running_session(ctx: AppContext) -> None:
+    gid, other = _add(ctx, "Report", fear="Old words"), _add(ctx, "Walk")
+    page = _page(ctx)
+    ctx.engine.start("Report", 60, planned_task_id=gid)
+    view = win_of(ctx).pages["focus"].active_view  # type: ignore[attr-defined]
+    for words in ("The client leaves", None):
+        win_of(ctx).show_page("plan")
+        _open_form(page, gid).fear_field.set_text(words or "")
+        _save(ctx)
+        assert ctx.repo.get_task(gid).fear == ctx.engine.fear == words  # type: ignore[union-attr]
+        win_of(ctx).show_page("focus")
+        pump(3)
+        assert (words or "") in view.fear_label.text() and view.fear_label.isVisible() is bool(words)
+    win_of(ctx).show_page("plan")
+    _open_form(page, other).fear_field.set_text("My back hurts")
+    _save(ctx)
+    assert ctx.engine.fear is None and ctx.repo.get_session(ctx.engine.session_id).fear is None  # type: ignore[union-attr, arg-type]
+
+
+@pytest.mark.parametrize("minutes", [1, 2, 12, 23, 25, 33, 238, 240, 480])
+def test_the_form_keeps_an_odd_length(ctx: AppContext, minutes: int) -> None:
+    gid = _add(ctx, "Call Sam", minutes=minutes)
+    page = _page(ctx)
+    sheet = _open_form(page, gid)
+    assert sheet.minutes.text() == f"{minutes} min"
+    _save(ctx)
+    assert ctx.repo.get_task(gid).minutes == minutes  # type: ignore[union-attr]
+
+
+def test_details_keep_an_odd_length(ctx: AppContext) -> None:
+    page = _page(ctx)
+    page.open_line(TODAY)
+    QTest.keyClicks(page.line.field.line_edit, "Call Sam 15:00 12m")
+    page.line.details_button.click()
+    sheet = _editor(ctx)
+    assert sheet.minutes.int_value() == 12
+    _save(ctx)
+    assert [(g.title, g.minutes) for g in ctx.repo.tasks_for_date(TODAY)] == [("Call Sam", 12)]
+
+
+@pytest.mark.parametrize(
+    ("minutes", "steps", "expected"),
+    [(12, "+", 15), (12, "-", 10), (12, "+-", 10), (23, "++", 30), (2, "-", 2), (2, "+-", 5), (238, "+", 240), (482, "-", 480), (25, "+", 30)],
+)
+def test_stepping_from_an_odd_length_gets_to_full_ones(ctx: AppContext, minutes: int, steps: str, expected: int) -> None:
+    gid = _add(ctx, "Call Sam", minutes=minutes)
+    sheet = _open_form(_page(ctx), gid)
+    for step in steps:
+        key(sheet.minutes, Qt.Key.Key_Up if step == "+" else Qt.Key.Key_Down)
+    _save(ctx)
+    assert ctx.repo.get_task(gid).minutes == expected  # type: ignore[union-attr]
+
+
+def test_a_new_time_moves_only_that_goal(ctx: AppContext) -> None:
+    _add(ctx, "U1")
+    ten = _add(ctx, "T10", at="10:00")
+    _add(ctx, "U2")
+    _add(ctx, "T12", at="12:00")
+    page = _page(ctx)
+    _open_form(page, ten).time_field.set_time_str("13:00")
+    _save(ctx)
+    assert _titles(ctx) == ["U1", "U2", "T12", "T10"]
+    sheet = _open_form(page, ten)  # nothing moves when the time doesn't ask for it
+    sheet.title_field.set_text("T10 again")
+    _save(ctx)
+    assert _titles(ctx) == ["U1", "U2", "T12", "T10 again"]
+
+
+def test_the_form_follows_the_day(ctx: AppContext, fake_clock: FakeClock) -> None:
+    fake_clock.set(datetime(2026, 10, 15, 3, 55))  # still the 14th
+    page = _page(ctx)
+    old = _add(ctx, "Old one")
+    _add(ctx, "Already there", TOMORROW)
+    ctx.events.data_changed.emit("tasks")
+    sheet = page.new_goal()
+    assert sheet is not None and sheet.day_button.text() == "Today, Wed 14 Oct"
+    sheet.title_field.set_text("Pack for the trip")
+    fake_clock.set(datetime(2026, 10, 15, 4, 5))
+    ctx.day_watcher.check()
+    assert sheet.day_button.text() == "Today, Thu 15 Oct"
+    _save(ctx)
+    assert _titles(ctx, TOMORROW) == ["Already there", "Pack for the trip"]
+    # a goal that is there keeps its day: the words on the button change
+    fake_clock.set(datetime(2026, 10, 16, 3, 55))
+    gid = ctx.repo.tasks_for_date(TOMORROW)[0].id
+    sheet = _open_form(page, gid)
+    assert sheet.day_button.text() == "Today, Thu 15 Oct"
+    fake_clock.set(datetime(2026, 10, 16, 4, 5))
+    ctx.day_watcher.check()
+    assert sheet.day_button.text() == "Yesterday, Thu 15 Oct"
+    _save(ctx)
+    assert ctx.repo.get_task(gid).plan_date == TOMORROW and ctx.repo.get_task(old) is not None  # type: ignore[union-attr]
 
 
 def test_ctrl_n_makes_a_goal_on_the_selected_day(ctx: AppContext) -> None:

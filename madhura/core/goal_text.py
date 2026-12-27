@@ -4,7 +4,8 @@ Only things that can't mean anything else are understood; everything else stays 
 
 * a time: ``15:00``, ``3pm``, ``3:30 pm``, with or without "at"; ``15:00-15:45`` also gives the length;
 * a length: ``30m``, ``45 min``, ``1h``, ``1h 30m``, ``1.5 hours``, with or without "for";
-* a person: ``@Riya``, ``with Riya``, or the name of somebody already on another goal;
+* a person: ``@Riya``, ``with Riya``, or the name of somebody already on another goal. A name at the
+  end leaves the title, one inside the sentence stays: "Gift for @Riya's birthday" is about Riya;
 * a project: ``#Thesis``.
 
 Two times or two lengths in one line are not guessed at: both stay in the title. The page shows what
@@ -38,8 +39,12 @@ _LENGTH = re.compile(
     re.IGNORECASE,
 )
 _PROJECT = re.compile(r"(?<!\S)#([^\W\d_][\w-]*)")
-_AT_PERSON = re.compile(r"(?<!\S)@([^\W\d_][\w'’-]*)")
+_NAME = r"(?:(?:Dr|Mr|Mrs|Ms|Prof)\.?\s(?![a-z]))?[^\W\d_][\w'’-]*"
+_AT_PERSON = re.compile(rf"(?<!\S)@({_NAME})")
 _WITH = re.compile(r"(?<!\S)with\s+", re.IGNORECASE)
+_OF = re.compile(r"['’]s?$")
+#: What may follow a name that ends the line.
+_CLOSING = " .,;!"
 
 
 @dataclass(frozen=True)
@@ -116,21 +121,24 @@ def _known(text: str, people: Iterable[str]) -> str | None:
 
 def _take_person(text: str, people: Collection[str]) -> tuple[str, str | None]:
     for match in _AT_PERSON.finditer(text):
-        known = _known(text[match.start(1) :], people)
-        end = match.start(1) + len(known) if known else match.end()
-        return _cut(text, match.start(), end), known or match[1]
+        words = text[match.start(1) :]
+        name = _known(words, people) or _OF.sub("", match[1])
+        before = text[: match.start()]
+        return (before + words if words[len(name) :].strip(_CLOSING) else before), name
     for match in _WITH.finditer(text):
         rest = text[match.end() :]
         known = _known(rest, people)
         if known is None:
-            word = re.match(r"[^\W\d_][\w'’-]*", rest)
+            word = re.match(_NAME, rest)
             if word is None or not word[0][0].isupper():
                 continue
-            second = re.match(r"\s([^\W\d_][\w'’-]*)\s*$", rest[word.end() :])
-            known = f"{word[0]} {second[1]}" if second and second[1][0].isupper() else word[0]
+            known = _OF.sub("", word[0])
+            second = re.match(r"\s([^\W\d_][\w'’-]*)\s*$", rest[len(known) :])
+            if second and second[1][0].isupper():
+                known = f"{known} {second[1]}"
         title = text[: match.start()]
         # "Lunch with Riya" is Lunch, with Riya; "Talk with Riya about rent" keeps its words
-        at_end = not rest[len(known) :].strip(" .,;!")
+        at_end = not rest[len(known) :].strip(_CLOSING)
         return (title if at_end and _tidy(title) else text), known
     for name in sorted(people, key=len, reverse=True):
         # "Call Riya": somebody the user already plans with, written with the same capitals

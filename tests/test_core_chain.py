@@ -186,6 +186,28 @@ def test_people_already_in_use_are_recognised() -> None:
     assert parse_goal("Feed leopards", people).person is None
 
 
+@pytest.mark.parametrize(
+    ("text", "title", "person"),
+    [
+        ("Buy gift for @Riya's birthday", "Buy gift for Riya's birthday", "Riya"),
+        ("Buy gift for @Zoë’s birthday", "Buy gift for Zoë’s birthday", "Zoë"),
+        ("Call @Riya, then Sam", "Call Riya, then Sam", "Riya"),
+        ("Call @Sam, then Riya", "Call Sam, then Riya", "Sam"),
+        ("Talk to @Sam about rent", "Talk to Sam about rent", "Sam"),
+        ("Ask @riya sen for the keys", "Ask riya sen for the keys", "Riya Sen"),
+        ("Meet @Dr. Rao", "Meet", "Dr. Rao"),
+        ("Meet @Dr. Rao about the scan", "Meet Dr. Rao about the scan", "Dr. Rao"),
+        ("Lunch with Dr. Rao", "Lunch", "Dr. Rao"),
+        ("Dinner @Sam!", "Dinner", "Sam"),
+        ("Dinner @O'Neil", "Dinner", "O'Neil"),
+        ("Go to @Riya's", "Go to Riya's", "Riya"),
+    ],
+)
+def test_a_name_inside_a_sentence_leaves_the_sentence_whole(text: str, title: str, person: str) -> None:
+    goal = parse_goal(text, ["Riya", "Riya Sen"])
+    assert (goal.title, goal.person) == (title, person)
+
+
 def test_a_part_can_be_turned_off_and_its_words_stay() -> None:
     line = "Call Riya 15:00 30m"
     assert parse_goal(line, ["Riya"], ignore={"at"}) == QuickGoal("Call Riya 15:00", None, 30, "Riya")

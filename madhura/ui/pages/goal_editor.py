@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QCompleter, QHBoxLayout, QWidget
 
+from madhura.core import chain
 from madhura.core.goal_text import QuickGoal
 from madhura.core.models import FEAR_MAX, PlannedTask
 from madhura.core.timefmt import fmt_date_short
@@ -54,6 +55,9 @@ class GoalEditorSheet(SheetContent):
     ``GoalEditorSheet(ctx, goal=…)`` edits a goal; without one it makes a new goal on *day* at
     *index* of that day's chain (None = the end), pre-filled from *typed* (a line typed on the
     page). Emits ``saved(goal_id)`` after writing.
+
+    The goal can change while the form is open (an AI app, a session), so saving only writes what was
+    changed in the form.
     """
 
     saved = Signal(int)
@@ -76,6 +80,11 @@ class GoalEditorSheet(SheetContent):
         self._index = index
         self._first_day = goal.plan_date if goal is not None else (day or ctx.today())
         self._day = self._first_day
+        #: The goal the new one goes above (None = the end): the index alone means another place once
+        #: a goal above is added or deleted.
+        self._before: int | None = None
+        if index is not None:
+            self._before = next((t.id for t in ctx.repo.tasks_for_date(self._first_day)[index:]), None)
         self._popover: Popover | None = None
         self.set_title("Edit goal" if goal is not None else "New goal")
         self.body.setSpacing(0)
@@ -107,6 +116,8 @@ class GoalEditorSheet(SheetContent):
         self.minutes = Stepper(5, 240, 5, default_minutes, " min", parent=self)
         self.minutes.setFixedWidth(150)
         self.minutes.setAccessibleName("Length in minutes")
+        self.minutes.valueChanged.connect(self._on_minutes_stepped)
+        self._odd_minutes = 0
         self.length_row.add_control(self.minutes)
         self.body.addWidget(self.length_row)
         self.body.addSpacing(16)
@@ -148,6 +159,9 @@ class GoalEditorSheet(SheetContent):
         self.add_footer_button(self.cancel_button)
         self.add_footer_button(self.save_button, primary=True)
         self._load(typed)
+        #: What the form said when it opened.
+        self._opened = self.values()
+        ctx.events.day_changed.connect(self._on_day_changed)
 
     # ------------------------------------------------------------------ set-up
     def _names(self, what: str) -> list[str]:
@@ -190,10 +204,18 @@ class GoalEditorSheet(SheetContent):
         self._sync_project_dot()
 
     def set_minutes(self, minutes: int) -> None:
-        """Set the length (one outside the stepper's range is kept as it is)."""
+        """Set the length. One that isn't a full five minutes, or is very long, is kept as it is."""
         minutes = max(1, int(minutes))
-        self.minutes.set_range(min(5, minutes), max(240, minutes))
+        self._odd_minutes = minutes if minutes % 5 else 0
+        # the stepper counts from its minimum: that decides which lengths it can show
+        self.minutes.set_range(minutes % 5 or 5, max(240, minutes + 5 if self._odd_minutes else minutes))
         self.minutes.set_value(minutes)
+
+    def _on_minutes_stepped(self, value: float) -> None:
+        """The first step from an odd length goes to the full five minutes: 12 → 15 or 10."""
+        if self._odd_minutes:
+            minutes = int(value)
+            self.set_minutes(minutes // 5 * 5 if minutes > self._odd_minutes else max(5, -(-minutes // 5) * 5))
 
     # ------------------------------------------------------------------ day
     def day(self) -> date:
@@ -201,10 +223,16 @@ class GoalEditorSheet(SheetContent):
         return self._day
 
     def set_day(self, d: date) -> None:
-        """Choose *d*."""
+        """Choose *d* (a new goal never goes on a day that is over)."""
+        if self._goal is None:
+            d = max(d, self._ctx.today())
         self._day = d
         self.day_button.setText(day_name(d, self._ctx.today()))
         self.day_button.setAccessibleName(f"Day: {day_name(d, self._ctx.today())}")
+
+    def _on_day_changed(self) -> None:
+        """What was "Today" is yesterday now."""
+        self.set_day(self._day)
 
     def open_calendar(self) -> Popover | None:
         """Show the calendar under the day button."""
@@ -280,26 +308,40 @@ class GoalEditorSheet(SheetContent):
         """Write the goal, link it into its day and close. Returns its id."""
         if not self.validate():
             return None
+        self.set_day(self._day)  # the day can have ended a moment ago
         repo, data = self._ctx.repo, self.values()
-        goal = self._goal
         with repo.transaction():
-            if goal is None:
-                goal_id = repo.add_task(plan_date=self._day, **data)
-                index = self._index if self._day == self._first_day else None
-                repo.place_task(goal_id, self._day, index)
-            else:
-                goal_id = goal.id
-                if repo.get_task(goal_id) is None:  # deleted meanwhile
-                    self.close_sheet()
-                    return None
-                order = [t.id for t in repo.tasks_for_date(self._day)]
-                repo.update_task(goal_id, **data)
-                # its place only changes when the day does, or when a new time needs another one
-                repo.place_task(goal_id, self._day, order.index(goal_id) if goal_id in order else None)
+            goal_id = self._add(data) if self._goal is None else self._change(self._goal, data)
         self._ctx.events.data_changed.emit("tasks")
         self.saved.emit(goal_id)
         self.close_sheet()
         return goal_id
+
+    def _add(self, data: dict[str, Any]) -> int:
+        repo = self._ctx.repo
+        index = None
+        if self._index is not None and self._day == self._first_day:
+            index = chain.place_above([t.id for t in repo.tasks_for_date(self._day)], self._before, self._index)
+        goal_id = repo.add_task(plan_date=self._day, **data)
+        repo.place_task(goal_id, self._day, index)
+        return goal_id
+
+    def _change(self, goal: PlannedTask, data: dict[str, Any]) -> int:
+        """Write what was changed in the form; everything else may be newer than the form."""
+        repo, engine = self._ctx.repo, self._ctx.engine
+        stored = repo.get_task(goal.id)
+        if stored is None:  # deleted meanwhile, but the user wants it
+            repo.restore_task(goal)
+            stored = goal
+        changes = {key: value for key, value in data.items() if value != self._opened[key]}
+        d = self._day if self._day != self._first_day else stored.plan_date
+        order = [t.id for t in repo.tasks_for_date(d)]
+        repo.update_task(goal.id, **changes)
+        # its place only changes when the day does, or when a new time needs another one
+        repo.place_task(goal.id, d, order.index(goal.id) if goal.id in order else None)
+        if "fear" in changes and engine.is_active and engine.planned_task_id == goal.id:
+            engine.set_fear(changes["fear"])  # the running session shows the same words
+        return goal.id
 
     # ------------------------------------------------------------------ sheet hooks
     def initial_focus_widget(self) -> QWidget | None:

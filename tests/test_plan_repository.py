@@ -78,15 +78,40 @@ def test_restore_brings_back_every_field(repo: Repository) -> None:
     assert repo.get_task(tid) == before
 
 
-def test_restore_after_the_id_was_taken_gets_a_new_one(repo: Repository) -> None:
+def test_an_id_is_never_used_twice(repo: Repository) -> None:
+    """Sessions, reminders, open forms and AI apps know a goal by its id: a deleted goal must not
+    come back as another one."""
+    repo.add_task("first", plan_date=DAY)
+    old = repo.add_task("old", plan_date=DAY)
+    task = repo.get_task(old)
+    repo.delete_task(old)
+    new = repo.add_task("new", plan_date=DAY)
+    assert new > old
+    assert repo.restore_task(task) == old  # type: ignore[arg-type]  # Undo still gets its own back
+    repo.delete_task(new)
+    repo.delete_task(old)
+    assert repo.add_task("newer", plan_date=DAY) > new
+    # a database from before this rule: the goal is gone, its session still names it
+    repo.create_session("Work", None, 90, datetime(2026, 10, 14, 9), 1500)
+    assert repo.add_task("after", plan_date=DAY) == 91
+
+
+def test_restore_twice_gets_a_new_id(repo: Repository) -> None:
     tid = repo.add_task("old", plan_date=DAY)
     old = repo.get_task(tid)
-    repo.delete_task(tid)
-    again = repo.add_task("new", plan_date=DAY)
-    assert again == tid  # SQLite hands out the highest free id
     back = repo.restore_task(old)  # type: ignore[arg-type]
-    assert back != tid
-    assert sorted(titles(repo)) == ["new", "old"]
+    assert back != tid and titles(repo) == ["old", "old"]
+
+
+def test_a_new_time_leaves_the_others_where_they_are(repo: Repository) -> None:
+    repo.add_task("u1", plan_date=DAY)
+    ten = repo.add_task("t10", plan_date=DAY, at="10:00")
+    repo.add_task("u2", plan_date=DAY)
+    repo.add_task("t12", plan_date=DAY, at="12:00")
+    repo.add_task("u3", plan_date=DAY)
+    repo.update_task(ten, at="13:00")
+    repo.place_task(ten, DAY, 1)
+    assert titles(repo) == ["u1", "u2", "t12", "t10", "u3"]
 
 
 def test_tasks_with_a_person(repo: Repository) -> None:
