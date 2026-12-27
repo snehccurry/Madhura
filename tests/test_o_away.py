@@ -462,3 +462,86 @@ def test_finish_in_the_first_minute_still_offers_the_time_away_of_the_evening(oc
     assert octx.away.panel.seconds() == pytest.approx(31 * 60, abs=2)
     octx.away.panel.remove()
     assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
+
+
+def an_evening_away(ctx: AppContext, idle: Idle, *, quiet: bool = False) -> int:
+    """18:00 Write, 90 min; the user leaves at 18:10, the computer sleeps at 18:40 until 09:00."""
+    ctx.clock.advance(8 * 3600)  # type: ignore[attr-defined]
+    sid = ctx.engine.start("Write", 90)
+    work(ctx, idle, 10 * 60)
+    if quiet:
+        ctx.attention.set_quiet(60)
+    advance(ctx, 30 * 60, 5)
+    ctx.clock.advance(14 * 3600 + 20 * 60)  # type: ignore[attr-defined]
+    return sid
+
+
+@pytest.mark.parametrize("attention_first", [False, True])
+@pytest.mark.parametrize("back_after", [0, 8 * 60])
+def test_quiet_mode_that_ends_over_a_night_keeps_the_question(
+    octx: AppContext, idle: Idle, back_after: int, attention_first: bool  # noqa: F811
+) -> None:
+    """The pill notices that quiet mode is over while the engine still tells everyone about the new
+    row, and that reaches the away service in the middle of it."""
+    sid = an_evening_away(octx, idle, quiet=True)
+    if back_after == 0:
+        idle.touch()
+    if attention_first:
+        octx.attention.refresh()
+    octx.engine.poll()
+    assert octx.engine.session_id != sid and not octx.attention.is_quiet()
+    if back_after:
+        advance(octx, back_after, 5)
+        assert octx.away.panel is None  # nobody there yet
+        idle.touch()
+    advance(octx, 1, 1)
+    assert octx.away.panel.seconds() == pytest.approx(30 * 60 + back_after, abs=3)
+    octx.away.panel.remove_button.click()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
+
+
+@pytest.mark.parametrize("back_after", [0, 8 * 60])
+def test_pausing_first_thing_in_the_morning_still_asks_about_yesterday(
+    octx: AppContext, idle: Idle, back_after: int  # noqa: F811
+) -> None:
+    """The very first input is Space, so no tick lies between it and the pause."""
+    sid = an_evening_away(octx, idle)
+    octx.engine.poll()
+    advance(octx, back_after, 5)
+    idle.touch()
+    octx.engine.toggle_pause()
+    assert str(octx.engine.state) == "paused"
+    panel = octx.away.panel
+    assert panel.seconds() == pytest.approx(30 * 60 + back_after, abs=3)
+    octx.engine.toggle_pause()
+    advance(octx, 10, 1)
+    assert octx.away.panel is panel and panel.seconds() == pytest.approx(30 * 60 + back_after, abs=3)  # one question
+    panel.remove_button.click()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
+    assert octx.engine.focused_seconds == pytest.approx(10 * 60 + 10, abs=3)
+
+
+def test_a_pause_by_someone_else_asks_when_the_user_is_back(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    """An AI app pauses the session while nobody is there."""
+    sid = an_evening_away(octx, idle)
+    octx.engine.poll()
+    advance(octx, 60, 5)
+    octx.engine.pause()
+    octx.away.check()
+    assert octx.away.panel is None
+    octx.engine.resume()
+    advance(octx, 10 * 60, 5)
+    assert octx.away.panel is None
+    idle.touch()
+    advance(octx, 1, 1)
+    assert octx.away.panel.seconds() == pytest.approx(41 * 60, abs=5) and octx.away.panel_session_id == sid
+
+
+def test_abandoning_a_session_paused_in_the_morning_asks_nothing(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    an_evening_away(octx, idle)
+    octx.engine.poll()
+    octx.engine.pause()
+    octx.engine.abandon()
+    idle.touch()
+    octx.away.check()
+    assert octx.away.panel is None

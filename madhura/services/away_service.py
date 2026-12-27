@@ -10,10 +10,10 @@ The open idle stretch is also the engine's *away probe* (:meth:`away_since`): a 
 closes the focus segment at the start of the stretch, so the whole absence is left out. A session
 that reaches its end while the user is away completes, and the panel is offered when they are back
 (it corrects the saved session row). With ``auto_pause`` on it pauses where they left instead. A
-user pause forgets an idle stretch in progress. A panel that is still undecided when its session
-ends stays open and corrects the saved row too (it is cancelled when the session is abandoned or a
-new one starts). A stretch that goes on over a night is one offer; removing it takes each day's part
-off that day's row.
+user pause forgets an idle stretch in progress, unless it began before a night: then it is the only
+chance to ask about yesterday. A panel that is still undecided when its session ends stays open and
+corrects the saved row too (it is cancelled when the session is abandoned or a new one starts). A
+stretch that goes on over a night is one offer; removing it takes each day's part off that day's row.
 """
 
 from __future__ import annotations
@@ -34,7 +34,8 @@ log = logging.getLogger(__name__)
 
 #: Idle this long during FOCUS counts as being away.
 AWAY_IDLE_SECONDS = 300.0
-#: A session ended while the user was away: how often to look for them coming back.
+#: A session ended (or was paused after a night) while the user was away: how often to look for them
+#: coming back.
 RETURN_POLL_MS = 5_000
 
 
@@ -64,7 +65,7 @@ class AwayService(QObject):
         self._panel: AwayPanel | None = None
         self._panel_parts: list[tuple[int, float]] = []
         self._away_pause_sid: int | None = None
-        #: Time away in a session that ended while the user was away.
+        #: Time away to ask about once the user is back: the session has ended, or is paused after a night.
         self._ended_away: list[tuple[int, float]] = []
         self._return_timer = QTimer(self)
         self._return_timer.setInterval(RETURN_POLL_MS)
@@ -150,6 +151,8 @@ class AwayService(QObject):
         now = ctx.clock.time()
         idle = max(0.0, float(idle))
         if engine.session_id != self._sid:
+            if self._idle_start is not None and engine.owns_row(self._sid):
+                return  # a new day: the engine is still telling everyone, _on_gap_skipped() comes next
             self._sid = engine.session_id
             self._close_stretch()
         if idle >= AWAY_IDLE_SECONDS:
@@ -162,6 +165,13 @@ class AwayService(QObject):
         parts = self._take_stretch(now - idle)
         if sum(away for _row, away in parts) >= AWAY_IDLE_SECONDS:
             self._offer(self._within_focus(parts))
+
+    def _ask_on_return(self) -> None:
+        """End the stretch in progress now and keep the time away in it for :meth:`_check_return`."""
+        parts = self._within_focus(self._take_stretch(self._ctx.clock.time()))
+        if sum(away for _row, away in parts) >= 60:
+            self._ended_away = [*self._ended_away, *parts]
+            self._return_timer.start()
 
     def _check_return(self) -> None:
         """A session ended while the user was away: once they're back, offer to take that time off."""
@@ -300,23 +310,25 @@ class AwayService(QObject):
 
     def _on_state(self, state: str) -> None:
         state = str(state)
-        if state != "focus":
+        if state == "paused" and self._before:
+            self._skipped_until = self._ctx.clock.time()
+            self._ask_on_return()
+            self.check()  # at once when it was the user who paused
+        elif state != "focus":
             self._close_stretch()
         if state != "paused":
             self._away_pause_sid = None
 
     def _on_session_finished(self, session_id: int, outcome: str, _restored: bool) -> None:
         if str(outcome) == "abandoned":
+            self._forget_ended()
             if self._panel_is_about(int(session_id)):
                 self._cancel_panel()
             return
         if self._idle_start is None:
             return
         self._sid = int(session_id)  # the row it ended in: less than a minute today stayed with yesterday
-        parts = self._within_focus(self._take_stretch(self._ctx.clock.time()))
-        if sum(away for _row, away in parts) >= 60:
-            self._ended_away = parts
-            self._return_timer.start()
+        self._ask_on_return()
 
     def _cancel_panel(self) -> None:
         panel = self._panel
