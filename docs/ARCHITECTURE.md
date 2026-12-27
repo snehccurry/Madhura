@@ -65,7 +65,7 @@ Paths are relative to `madhura/`.
 | --- | --- | --- | --- |
 | Pure logic | `core/` | `Clock`/`FakeClock`, logical-day math, dataclass models, `CheckInPlanner`, work-hours check, goal and habit streaks, habit scheduling, analytics aggregations, formatting | the standard library only (no Qt) |
 | Data | `data/` | `Repository` (all SQL), `db.py` (connect, migrate, recover), `SettingsStore` (settings.json), backups, CSV/JSON export, 1.x habit import | `core`, `paths`; `QObject` for `SettingsStore` signals |
-| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, rest log and budget, away detection, habit reminders, attention, sound, notifications, single instance) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
+| Services | `services/` | the `FocusEngine` state machine and the long-lived behavior around it (check-ins, nudges, rest log and budget, away detection, habit reminders, attention, sound, notifications, single instance, connector) | `core`, `data`, `platform`, QtCore; feature services import their own overlay panel lazily |
 | Platform | `platform/` | Windows/macOS/Linux integration: input idle time (Win32, CoreGraphics, X11 XScreenSaver), presentation/full-screen state, launch at login (Run key, LaunchAgent, XDG autostart), Win32 window helpers (topmost, flash, caption colors, AppUserModelID) | standard library (`ctypes`, `winreg`, `plistlib`) |
 | UI kit | `ui/theme.py`, `fonts.py`, `icons.py`, `animations.py`, `dialogs.py`, `ui/widgets/` | the design system and every reusable widget (buttons, chips, inputs, cards, list rows, banners, sheets, floating panels, popovers, toasts, charts) | PySide6 only (charts and the weekly recap card also use `core`) |
 | Shell | `ui/main_window.py`, `sidebar.py`, `tray.py`, `shortcuts_sheet.py` | the window controller, navigation, tray, global shortcuts | everything above |
@@ -136,7 +136,7 @@ stateDiagram-v2
     [*] --> IDLE
     IDLE --> FOCUS: start
     IDLE --> BREAK: start_break
-    FOCUS --> PAUSED: pause, two missed check-ins, sleep gap, away at the end
+    FOCUS --> PAUSED: pause (with auto_pause also missed check-ins, sleep gap, away at the end)
     PAUSED --> FOCUS: resume
     FOCUS --> IDLE: finish, abandon, natural completion
     PAUSED --> IDLE: finish, abandon
@@ -155,7 +155,8 @@ Signals (all carry plain `str`/`int` values):
 | `session_finished(int, str, bool)` | id, outcome (`completed`/`ended_early`/`abandoned`), `restored` (True when it ended while the app was closed) |
 | `session_extended(int)` | seconds added by +5 min (total capped at 8 h) |
 | `break_started(int)`, `break_finished(bool)` | break length; `True` = ran out naturally while the app was live |
-| `away_detected(int)` | seconds away (sleep gap, restore gap, away at the end); the state is now PAUSED |
+| `away_detected(int)` | seconds away (sleep gap, restore gap, away at the end); only with `auto_pause`; the state is now PAUSED |
+| `gap_skipped(int)` | seconds the computer slept or Madhura was closed, not counted; the session carries on |
 
 Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `resume()`,
 `extend(minutes)`, `discard_focused(seconds)`, `finish()`, `abandon()`,
@@ -168,6 +169,10 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
 - **Timer:** a single-shot precise `QTimer` re-armed for the next whole-second boundary of the
   remaining time, plus 20 ms (at most 1 s). Each fire calls `poll()`. While PAUSED it only wakes for
   the heartbeat.
+- **Never pause unasked:** `auto_pause` is off by default. Then a sleep, restore or away gap never
+  changes the state: the gap isn't credited, a new segment starts now and `gap_skipped(gap)` is
+  emitted; missed check-ins are only recorded. The pausing described in the next points happens
+  only with `auto_pause` on (Settings → Check-ins → *Pause when I seem away*).
 - **Sleep / suspend / freeze:** if `poll()` sees a gap of more than **90 s** while FOCUS, the segment
   is closed at the last poll, so only time up to there is credited. The engine goes to PAUSED and
   emits `away_detected(gap)`. A gap during a break that runs past the break's end finishes it
@@ -234,7 +239,7 @@ use `repo.transaction()` (`BEGIN IMMEDIATE`; nested calls become savepoints). **
 | --- | --- | --- |
 | `sessions` | `task`, `project`, `planned_task_id`, `started_at`, `ended_at`, `planned_seconds`, `focused_seconds`, `paused_seconds`, `outcome`, `note` | outcome `active` · `completed` · `ended_early` · `abandoned` |
 | `checkins` | `session_id` → sessions (cascade), `at`, `response`, `reason` | response `focused` · `drifted` · `missed`; reason is the chip label |
-| `tasks` | `title`, `project`, `minutes`, `plan_date`, `position`, `done`, `created_at`, `completed_at` | Up next items, per logical date |
+| `tasks` | `title`, `project`, `minutes`, `plan_date`, `position`, `done`, `created_at`, `completed_at`, `fear`, `person`, `at` ("HH:MM") | goals, per logical date |
 | `habits` | `name`, `emoji`, `cue`, `time`, `days` (Mon = bit 0 … Sun = bit 6), `reminder`, `urgent`, `focus_minutes`, `project`, `position`, `archived`, `created_at` | `focus_minutes` set = auto-complete habit |
 | `habit_logs` | `habit_id` → habits (cascade), `date`, `status`, `at` | `done` · `skipped`; unique per habit and date |
 | `captures` | `session_id` → sessions (set null), `text`, `at`, `done` | the parking lot |
@@ -325,6 +330,42 @@ away only when the user turned *Keep nudging when I'm away* (`nudge_when_away`) 
 The Settings page asks to type *leave strict* before switching away from strict mode inside work
 hours. Everything else (work hours, attention, quiet mode) gates strict mode exactly like the
 other modes, so it never fires while you present, are away, or outside your work hours.
+
+## "What if I don't?"
+
+`fear` (tasks, habits, sessions) and the setting `nudge_fear` hold the user's own words, at most
+160 characters. `FearNote` shows them in every reminder; an empty one shows nothing. No code
+path invents, suggests or changes a text: a session only reuses the words written for the same
+goal or title (`repo.fear_for_title`).
+
+## The connector (Claude, Codex)
+
+```mermaid
+sequenceDiagram
+    participant A as Claude / Codex
+    participant M as Madhura --mcp
+    participant G as Running Madhura
+    A->>M: tools/call (stdin)
+    M->>G: call {json} (local socket)
+    G->>G: ConnectorService, repository, engine, data_changed
+    G->>M: reply {json}
+    M->>A: result (stdout)
+```
+
+- **`madhura/connector/`** is the side the AI app starts. `server.py` speaks MCP on stdin/stdout, both
+  the `initialize` handshake (2024-11-05 to 2025-11-25) and the 2026-07-28 style with
+  `server/discover`. `catalog.py` holds the tools, prompts and instructions. `link.py` passes a call
+  through the single-instance socket and opens Madhura when it isn't running.
+- **That process never opens the database or settings.** The Windows Store version of Claude runs its
+  helpers in a sandbox with a private copy of AppData, so a second writer could split the data.
+- **`services/connector.py`** runs in the app, on the GUI thread, and follows the same rules as the
+  pages. It answers nothing while `connector_enabled` is off, checks every argument before it writes
+  anything, and shows a toast that names the app.
+- **`set_what_if_i_dont`** is the only tool that accepts a fear, and refuses it unless the AI app
+  states that the words are the user's own.
+- **`connector/clients.py`** adds or removes the `madhura` entry in the settings of the Claude app,
+  Claude Code (through its `claude mcp` command) and Codex. It keeps a copy of the file, writes
+  atomically, and leaves alone any file it can't read safely.
 
 ## The logical day
 

@@ -4,6 +4,24 @@ All notable changes to Madhura are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] — unreleased
+
+Plan your day by talking to Claude or Codex, see why it matters in every reminder, and sessions that never pause by themselves.
+
+### Added
+
+- **Claude and Codex can plan your day** (Settings → Connections). Connect the Claude app, Claude Code or Codex with one button, then just talk: *"Plan my day"*, *"Move the report to Friday"*, *"I took my meds"*. Every change happens in the open Madhura window and is announced. Off until you connect, and one switch turns it off again.
+- **"What if I don't?"** Write what happens if you skip a habit, a goal or a block, in your own words. Madhura shows it with every reminder: habit reminders, check-ins, planning nudges, strict mode and the running session. Nobody but you writes these.
+- **Goals can have a person and a time.**
+
+### Changed
+
+- **Madhura never pauses a session by itself.** Missed check-ins, being away and sleep no longer pause it; time the computer was asleep still isn't counted. The old behavior is Settings → Check-ins → *Pause when I seem away* (off).
+
+### Fixed
+
+- Quitting while another program was connected to Madhura could log an error.
+
 ## [2.2.1] — 2026-12-15
 
 ### Fixed

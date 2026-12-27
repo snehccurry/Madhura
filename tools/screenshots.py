@@ -76,6 +76,7 @@ SHOTS: tuple[str, ...] = (
     "settings_accountability",
     "settings_sound",
     "settings_appearance",
+    "settings_connections",
     "settings_data",
     "shortcuts",
     "wrap_up",
@@ -449,6 +450,18 @@ class Shooter:
         self.save(canvas, "hero")
 
     # ------------------------------------------------------------------ contexts
+    @staticmethod
+    def _demo_connections() -> None:
+        """Settings → Connections with made-up states: never read this computer's AI apps."""
+        from dataclasses import replace
+
+        from madhura.connector import clients
+
+        states = {"claude": clients.CONNECTED}
+        clients.CLIENTS = tuple(
+            replace(c, state=lambda s=states.get(c.key, clients.NOT_CONNECTED): s, set=lambda _connect: None) for c in clients.CLIENTS
+        )
+
     def boot(self, data_dir: Path, *, onboarded: bool = True) -> Any:
         from madhura import app as appmod
         from madhura.core.clock import FakeClock
@@ -463,10 +476,12 @@ class Shooter:
             time_format="24h",
             # The renderer hides/shows the window itself; first run keeps the default ("mini").
             after_start="stay" if onboarded else "mini",
+            connector_enabled=onboarded,
             onboarded=onboarded,
         )
         store.flush()
         store.deleteLater()
+        self._demo_connections()
         PopupStack.reset()
         self.clock = FakeClock(NOW)
         ctx = appmod.create_context(self.app, data_dir, self.clock, tray_available=True)
@@ -583,7 +598,7 @@ class Shooter:
         self.pump(4)
         settings.verticalScrollBar().setValue(0)
         self.grab_window("settings_top")
-        for title, name in (("Accountability", "settings_accountability"), ("Sound", "settings_sound"), ("Appearance", "settings_appearance"), ("Data", "settings_data")):
+        for title, name in (("Accountability", "settings_accountability"), ("Sound", "settings_sound"), ("Appearance", "settings_appearance"), ("Connections", "settings_connections"), ("Data", "settings_data")):
             group = settings.groups[title]
             y = group.mapTo(settings.widget(), group.rect().topLeft()).y()
             settings.verticalScrollBar().setValue(max(0, y - 24))

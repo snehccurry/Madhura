@@ -55,7 +55,8 @@ Madhura is built on a few promises:
 - **Honest time.** Only time you actually focused counts. Paused time, sleep and time away from the computer never do.
 - **Motivation without guilt.** Attainable defaults, forgiving streaks, no red grades.
 - **Quiet by default.** Fewer, smarter interruptions, and silence while you present.
-- **Your data stays on your computer.** No account, no cloud, no telemetry.
+- **It keeps going until you say stop.** Madhura never pauses your session by itself.
+- **Your data stays on your computer.** No account, no cloud, no telemetry. You choose if an AI app may help you plan.
 
 Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGELOG.md).
 
@@ -108,7 +109,8 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 - **"Still on it?"** every 7 minutes of *focused* time. In Settings choose anything from **every 30 seconds** (1 and 2 minutes too, for when you want it constant) up to every 30 minutes. When Madhura's Focus page is in front, the question appears inline (answer with <kbd>F</kbd> or <kbd>B</kbd>). Otherwise a small panel slides in at the bottom-right of your screen without taking keyboard focus.
 - **"Focusing back"** optionally asks what pulled you away: Phone, Social media, Messages, Email, Browsing, Daydreaming or Other. Insights later shows your most common pulls.
 - **Adaptive spacing.** After 3 focused answers in a row the next check-in comes 1.5× later, after 6 in a row 2× later. A drift or a miss resets it.
-- **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. Two misses in a row pause the session from the first one (*"Paused · were you away?"*), or from when you went idle if that was earlier. The asking doesn't stop there: while the session sits paused like that, *"Back on <task>?"* keeps coming every interval until you answer, and either answer resumes it.
+- **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. The session keeps running.
+- **It never pauses by itself.** Missed check-ins, being away or closing the laptop don't pause your session. Time the computer was asleep isn't counted as focus. Prefer the strict old way? Turn on Settings → Check-ins → *Pause when I seem away*: two misses in a row then pause the session (*"Paused · were you away?"*), and *"Back on <task>?"* keeps coming until you answer.
 - **Never stops when you're away.** By default check-ins, nudges and habit reminders keep coming while you're idle, away from the computer or in a full-screen app (Settings → Accountability → *Keep nudging when I'm away*). Only *Quiet for 1 hour* (tray menu) holds them back. Turn the switch off and they wait while you present, run a full-screen app or are away, and at most one check-in is shown when you're back. No check-in comes in a session's last minute. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
 - **The mini timer** floats above your windows and shows the minutes left. Hover to expand it (time, task, pause and open), drag it anywhere (it snaps to screen edges and remembers its spot per monitor), double-click to open Madhura, right-click for a menu. It appears when the main window is hidden; set it to *Always* or *Never* in Settings.
 
@@ -128,6 +130,28 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 - **Choose how firm.** *Gentle* (default) is a small panel that hides itself after 30 seconds. *Firm* brings the Madhura window forward with a banner (the original "plan before you continue" behavior), but never steals the keyboard. *Strict* covers your screen until you choose (see [Strict mode](#strict-mode)). *Off* turns nudges off.
 - A session paused for 20+ minutes gets a nudge too (*"Still paused on …"*). After work hours, Madhura offers once to **wrap up your day**.
 
+### "What if I don't?"
+
+Write down what happens if you skip something: *"I'll lose hair"*, *"They'll find another freelancer"*.
+Madhura shows it with **every reminder** about it, so you see why it matters at the moment you'd put it off.
+
+- **Your words only.** Madhura never writes one for you, and never makes one up. Where you wrote nothing, nothing is shown.
+- **On anything:** a habit, a goal, the block you're planning, and one for planning nudges (Settings → Accountability).
+- **Everywhere you're reminded:** habit reminders, check-ins, planning nudges, strict mode's cover screen and the running session.
+
+### Talk to Claude or Codex
+
+Tell Claude *"plan my day"* and it does: it looks at your goals, habits, free hours and last week, talks it through with you, and puts the plan into Madhura.
+
+1. Open **Settings → Connections** and press **Connect** next to *Claude app*, *Claude Code* or *Codex*.
+2. Close that app completely and open it again.
+3. Ask it: *"Plan my day in Madhura"*, *"Move the report to Friday at 10"*, *"I took my meds"*, *"Start 45 minutes on the invoice"*, or *"Review my day"*.
+
+- **It works inside the running app.** You see every change at once, with a short note such as *"Claude added 4 goals"*.
+- **It asks for your "What if I don't?"** and saves exactly what you say. It isn't allowed to write one.
+- **You're in control.** Nothing is shared until you connect, and *Let AI apps use Madhura* switches it off at any moment.
+- **Other apps** that work with MCP servers can use *Copy command*. It works with apps on this computer, not with Claude on your phone.
+
 ### Strict mode
 
 For days when gentle reminders aren't enough, choose **Strict** in Settings → Accountability (or
@@ -145,9 +169,8 @@ during the first-run setup). During your work hours:
 - **Resting counts, and it's limited.** A rest is logged like any block. Strict mode gives you a
   daily **rest budget** (45 min by default, breaks after a session included), a **longest rest**
   (15 min) and no more than two rests in a row without a focus block. Both limits are in Settings.
-- **Spot check-ins.** Check-ins come at most 5 minutes apart, at unpredictable moments, and a
-  single missed one pauses the session from the moment it was asked, so time you weren't there
-  never counts.
+- **Spot check-ins.** Check-ins come at most 5 minutes apart, at unpredictable moments. With
+  *Pause when I seem away* on, a single missed one pauses the session from the moment it was asked.
 - **Habit reminders you can't put off.** No snooze and no close button: mark the habit done or
   skip it on purpose. Unanswered reminders chime again every 5 minutes, and habits you're already
   late for are still reminded.
@@ -200,7 +223,7 @@ want to be held to (start = end means all day).
 <img src="docs/screenshots/onboarding-welcome-dark.png" width="49%" alt="First-run welcome: 'Welcome to Madhura — Plan the hour. Stay with it.' with three benefits and Get started">
 </p>
 
-- **Every setting applies instantly.** Settings are grouped into Focus, Check-ins, Breaks, Accountability (nudge mode, work days and hours), Mini timer, Sound, Appearance, System, Data and About.
+- **Every setting applies instantly.** Settings are grouped into Focus, Check-ins, Breaks, Accountability (nudge mode, work days and hours), Mini timer, Sound, Appearance, System, Connections, Data and About.
 - **A guided first run** in four short steps: welcome, your day (daily goal, work days and hours, launch at login), accountability style, and your first block.
 - **Dark, light or follow the system**, with five accent colors (Indigo, Teal, Rose, Amber, Violet) and 24- or 12-hour time.
 - **Reduce motion** turns animations off. On first run it follows Windows' animation setting.
@@ -348,8 +371,14 @@ On macOS, <kbd>Ctrl</kbd> is <kbd>⌘</kbd>. Press <kbd>?</kbd> in Madhura for t
 ## Your data
 
 **Everything stays on your computer.** Madhura has no account and makes no network connections:
-no cloud, no analytics, no telemetry, no update checks. Its only inter-process channel is a local
-socket that lets a second launch bring the running window forward.
+no cloud, no analytics, no telemetry, no update checks. Its only channel to other programs is a local
+socket, open only to you: a second launch uses it to bring the running window forward, and the AI
+apps you connect use it to read and change your plan.
+
+**If you connect an AI app** (Settings → Connections, off by default), what it reads from Madhura, such
+as goals, names, habits and your *What if I don't?* words, goes to that app and the company behind it,
+like anything you type there. Connecting adds one entry named `madhura` to that app's settings file
+and keeps the previous version next to it (`….before-madhura`). *Disconnect* removes the entry.
 
 | OS | Data folder |
 | --- | --- |

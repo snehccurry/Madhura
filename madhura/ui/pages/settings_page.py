@@ -616,13 +616,13 @@ class SettingsPage(PageScroll):
             g,
             "connector_enabled",
             "Let AI apps use Madhura",
-            "They can see and change your goals, habits and sessions. What they read goes to the company behind the app.",
+            "They can see and change your plan. What they read goes to the company behind that app.",
         )
         self.client_rows: dict[str, SettingsRow] = {}
         self.client_buttons: dict[str, Button] = {}
         self._client_busy: str | None = None
         for client in clients.CLIENTS:
-            button = Button("Connect", "secondary", icon="sparkle")
+            button = Button("Connect", "secondary")
             button.setMinimumWidth(_ACTION_MIN_WIDTH)
             button.clicked.connect(lambda _c=False, c=client: self._on_client_clicked(c))
             self.client_buttons[client.key] = button
@@ -743,7 +743,7 @@ class SettingsPage(PageScroll):
     # ================================================================== Data
 
     def _build_data(self) -> None:
-        g = self._group("Data", "Everything stays on this computer.")
+        g = self._group("Data", "Everything is kept on this computer.")
         self.open_data_button = Button("Open folder", "secondary", icon="folder")
         self.open_data_button.setMinimumWidth(_ACTION_MIN_WIDTH)
         self.open_data_button.clicked.connect(self.open_data_folder)

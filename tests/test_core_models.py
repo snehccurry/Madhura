@@ -19,7 +19,7 @@ from madhura.core.models import (
 
 
 def test_package_metadata() -> None:
-    assert __version__ == "2.2.1"
+    assert __version__ == "2.3.0"
     assert APP_NAME == "Madhura"
     assert APP_ID == "Madhura.FocusApp"
 

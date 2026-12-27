@@ -237,6 +237,7 @@ class ConnectorService:
         ctx = self._ctx
         repo, settings = ctx.repo, ctx.settings
         d, today, now = self._day(args), ctx.today(), ctx.clock.now()
+        dsh = ctx.day_start_hour()
         start, end = ctx.day_bounds(d)
         sessions = repo.sessions_between(start, end)
         focused = analytics.total_seconds(sessions)
@@ -244,7 +245,6 @@ class ConnectorService:
             focused += int(ctx.engine.focused_seconds)
         goals = repo.tasks_for_date(d)
         habits = [h for h in repo.habits() if hcore.is_scheduled(h, d)]
-        dsh = ctx.day_start_hour()
         habits.sort(key=lambda h: hcore.sort_key(h, day_start_hour=dsh))
         logs = {lg.habit_id: lg for lg in repo.habit_logs_for_date(d)}
         habits_out = [
@@ -257,6 +257,7 @@ class ConnectorService:
             "weekday": d.strftime("%A"),
             "is_today": d == today,
             "now": now.strftime("%Y-%m-%d %H:%M"),
+            "days_start_at": f"{dsh:02d}:00",
             "work_day": is_work_day(d, int(settings.get("work_days"))),
             "work_hours": f"{settings.get('work_start')}-{settings.get('work_end')}",
             "daily_focus_goal_minutes": int(settings.get("daily_goal_minutes")),

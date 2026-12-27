@@ -186,6 +186,8 @@ def _claude_code_state() -> str:
     folder = os.environ.get("CLAUDE_CONFIG_DIR")
     path = (Path(folder) if folder else Path.home()) / ".claude.json"
     try:
+        if f'"{SERVER_KEY}"'.encode() not in (_read_bytes(path) or b""):
+            return NOT_CONNECTED  # this file can be megabytes: only parse it when it matters
         data, _raw = _load_json(path)
     except (ClientError, OSError):
         return NOT_CONNECTED
