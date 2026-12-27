@@ -70,6 +70,8 @@ _NODE_R = 9.0
 _CARD_RADIUS = 11.0
 _PAD_X = 14
 _TOP_GAP = 24
+#: Height of a goal hanging loose beside the chain (one line).
+_LOOSE_H = 40
 
 NONE, OPEN, DONE, LOOSE, FADE = "none", "open", "done", "loose", "fade"
 
@@ -404,7 +406,7 @@ class GoalRow(ChainRow):
         g = model.goal
         self.stop = ("goal", g.id)
         self._check.set_target(1.0 if g.done else 0.0, animate=animate and self.isVisible())
-        self.setFixedHeight(LINK + 60 + (20 if g.fear else 0))
+        self.setFixedHeight(_LOOSE_H if model.loose else LINK + 60 + (20 if g.fear else 0))
         self.setAccessibleName(g.title)
         self.setAccessibleDescription(self.describe())
         tip = [g.title]
@@ -428,21 +430,28 @@ class GoalRow(ChainRow):
         return ", ".join(x for x in parts if x)
 
     # ------------------------------------------------------------------ geometry
+    def _top(self) -> int:
+        """Height of the link above the card (a loose goal has none)."""
+        return 0 if self.model.loose else LINK
+
     def node_y(self) -> float:
-        return LINK + 22.0
+        return _LOOSE_H / 2.0 if self.model.loose else LINK + 22.0
 
     def card_rect(self) -> QRectF:
         """The card (row coordinates)."""
+        if self.model.loose:
+            return QRectF(CARD_X - 10, 2, self.width() - CARD_X + 10, self.height() - 4)
         return QRectF(CARD_X, LINK, self.width() - CARD_X, self.height() - LINK)
 
     def _place_buttons(self) -> None:
         card = self.card_rect()
-        x = int(card.right()) - 10
+        x = int(card.right()) - (4 if self.model.loose else 10)
+        line = card.height() if self.model.loose else 44
         for b in (self.more_button, self.play_button, self.start_button, self.pull_button):
             if b is not None and not b.isHidden():
                 b.adjustSize()
                 x -= b.width()
-                b.move(x, int(card.top() + (44 - b.height()) / 2))
+                b.move(x, int(card.top() + (line - b.height()) / 2))
                 x -= 4
 
     def _buttons_left(self) -> float:
@@ -497,7 +506,7 @@ class GoalRow(ChainRow):
         return b
 
     def _make_pull(self) -> Button:
-        b = Button("Pull into today", "secondary", size="sm", parent=self)
+        b = Button("Pull into today", "ghost", icon="chain", size="sm", parent=self)
         b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         b.clicked.connect(lambda: self.pull_requested.emit(self.goal_id))
         return b
@@ -508,7 +517,7 @@ class GoalRow(ChainRow):
     # ------------------------------------------------------------------ mouse
     def _part_at(self, pos: QPointF) -> str:
         y = pos.y()
-        if y < LINK:
+        if y < self._top():
             return "link" if self.model.can_insert and pos.x() < CARD_X + 150 else ""
         if pos.x() < CARD_X - 6:
             return "node" if abs(y - self.node_y()) <= 16 else ""
@@ -582,7 +591,10 @@ class GoalRow(ChainRow):
         self.paint_rail(p)
         if self._dimmed:
             p.setOpacity(0.35)
-        self._paint_card(p)
+        if self.model.loose:
+            self._paint_loose(p)
+        else:
+            self._paint_card(p)
         self._paint_node(p)
         if self.model.can_insert and not self._dimmed:
             self._paint_plus(p)
@@ -591,19 +603,20 @@ class GoalRow(ChainRow):
     def _paint_plus(self, p: QPainter) -> None:
         pal, on = theme.palette(), self._over == "link"
         y = LINK / 2.0
-        shown = 1.0 if on else 0.55 * self._hover.value
-        if shown <= 0.02:
-            return
-        p.setOpacity(shown)
-        p.setPen(QPen(QColor(pal.accent if on else pal.border_strong), 1.5))
+        near = self._hover.value
+        # a bead on the link; it grows into a button under the pointer
+        size = 8.0 if on else 5.0 + 1.5 * near
+        glyph = 12 if on else 8
+        done = self.above == DONE
+        p.setPen(QPen(QColor(pal.accent if on or done else pal.border_strong), 1.5))
         p.setBrush(QColor(pal.accent if on else pal.bg))
-        p.drawEllipse(QPointF(RAIL_X, y), 8.0, 8.0)
-        p.drawPixmap(QPointF(RAIL_X - 6, y - 6), icons.pixmap("plus", 12, pal.accent_text if on else pal.text_muted, self.devicePixelRatioF()))
+        p.drawEllipse(QPointF(RAIL_X, y), size, size)
+        color = QColor(pal.accent_text) if on else theme.mix(pal.text_subtle, pal.text, near)
+        p.drawPixmap(QPointF(RAIL_X - glyph / 2, y - glyph / 2), icons.pixmap("plus", glyph, color, self.devicePixelRatioF()))
         if on:
             p.setPen(QColor(pal.accent))
             p.setFont(fonts.font(12, 500))
             p.drawText(QRectF(CARD_X, 0, 200, LINK - 2), int(Qt.AlignmentFlag.AlignVCenter), "Insert a goal here")
-        p.setOpacity(1.0)
 
     def _paint_node(self, p: QPainter) -> None:
         pal, m, c = theme.palette(), self.model, QPointF(RAIL_X, self.node_y())
@@ -640,18 +653,11 @@ class GoalRow(ChainRow):
         p.setPen(QPen(QColor(pal.accent) if lead or done else QColor(pal.border_strong), 2.0))
         p.drawLine(QPointF(RAIL_X + _NODE_R + (5 if lead else 1), self.node_y()), QPointF(CARD_X, self.node_y()))
         hover = self._hover.value if self._over == "card" else 0.0
-        if m.loose:
-            pen = QPen(QColor(pal.border_strong), 1.0)
-            pen.setDashPattern([4.0, 3.0])
-            p.setPen(pen)
-            p.setBrush(theme.with_alpha(pal.surface, 0.6))
-            p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), _CARD_RADIUS, _CARD_RADIUS)
-        else:
-            border = QColor(pal.accent_border) if lead else theme.mix(pal.border, pal.border_strong, hover)
-            fill = theme.with_alpha(pal.surface, 0.45) if done else QColor(pal.surface)
-            fill_rounded(p, card, _CARD_RADIUS, fill, border)
-            if lead:
-                fill_rounded(p, card, _CARD_RADIUS, theme.with_alpha(pal.accent, 0.06))
+        border = QColor(pal.accent_border) if lead else theme.mix(pal.border, pal.border_strong, hover)
+        fill = theme.with_alpha(pal.surface, 0.45) if done else QColor(pal.surface)
+        fill_rounded(p, card, _CARD_RADIUS, fill, border)
+        if lead:
+            fill_rounded(p, card, _CARD_RADIUS, theme.with_alpha(pal.accent, 0.06))
         if self._selected and self._keyboard:
             fill_rounded(p, card, _CARD_RADIUS, None, pal.accent, 2.0)
         x, right = card.x() + _PAD_X, self._buttons_left()
@@ -666,7 +672,7 @@ class GoalRow(ChainRow):
             p.setPen(QColor(pal.accent_text if m.state == "now" else pal.accent))
             p.drawText(pill, int(Qt.AlignmentFlag.AlignCenter), label)
             right -= w + 8
-        f = fonts.font(14, 500 if done or m.loose else 600)
+        f = fonts.font(14, 500 if done else 600)
         p.setFont(f)
         p.setPen(QColor(pal.text_muted if done else pal.text))
         p.drawText(QRectF(x, card.y() + 10, right - x, 22), int(Qt.AlignmentFlag.AlignVCenter), elide(g.title, QFontMetrics(f), int(right - x)))
@@ -688,11 +694,38 @@ class GoalRow(ChainRow):
             space = card.right() - _PAD_X - (x + 18 + w)
             p.drawText(QRectF(x + 18 + w, y, space, 17), int(Qt.AlignmentFlag.AlignVCenter), elide(g.fear, QFontMetrics(f), int(space)))
 
+    def _paint_loose(self, p: QPainter) -> None:
+        """One quiet line: the goal, whom it is with and the day it is left from."""
+        pal, m, g = theme.palette(), self.model, self.model.goal
+        card = self.card_rect()
+        lit = self._selected and self._keyboard
+        if lit or self._over:
+            fill = theme.with_alpha(pal.hover, 0.6) if self._over else None
+            fill_rounded(p, card, 8, fill, theme.with_alpha(pal.accent, 0.55) if lit else None)
+        x, right, h = float(CARD_X), self._buttons_left(), float(self.height())
+        small = fonts.font(12, 400, tabular=True)
+        note = f"from {m.loose}"
+        note_w = QFontMetrics(small).horizontalAdvance(note) + 14
+        person_w = 26 if g.person else 0
+        f = fonts.font(13, 500)
+        fm = QFontMetrics(f)
+        title = elide(g.title, fm, int(right - x - note_w - person_w))
+        p.setFont(f)
+        p.setPen(QColor(pal.text))
+        p.drawText(QRectF(x, 0, right - x, h), int(Qt.AlignmentFlag.AlignVCenter), title)
+        x += fm.horizontalAdvance(title) + 10
+        if g.person:
+            paint_person(p, QRectF(x, h / 2 - 8.5, 17, 17), g.person)
+            x += person_w
+        p.setFont(small)
+        p.setPen(QColor(pal.text_subtle))
+        p.drawText(QRectF(x, 0, note_w, h), int(Qt.AlignmentFlag.AlignVCenter), note)
+
     def _paint_meta(self, p: QPainter, x: float, y: float, right: float) -> None:
         pal, m, g = theme.palette(), self.model, self.model.goal
         done = m.state == "done"
         quiet = QColor(pal.text_subtle if done else pal.text_muted)
-        plain, strong = fonts.font(12, 500, tabular=True), fonts.font(12, 600, tabular=True)
+        plain, strong = fonts.font(12, 400, tabular=True), fonts.font(12, 600, tabular=True)
         gap = 14
 
         def text(value: str, font: QFont, color: QColor, at: float, limit: float | None = None) -> float:
@@ -711,8 +744,6 @@ class GoalRow(ChainRow):
             p.drawPixmap(QPointF(at, y + 2), icons.pixmap(name, 13, color, self.devicePixelRatioF()))
             return at + 17
 
-        if m.loose:
-            x = text(f"Left from {m.loose}", plain, quiet, x) + gap
         if m.when:
             color = quiet if done else QColor(pal.warning if m.late else pal.text)
             x = text(m.when, strong, color, icon("clock", color if m.late and not done else quiet, x)) + gap
@@ -733,7 +764,8 @@ class GoalRow(ChainRow):
 
 
 class AddRow(ChainRow):
-    """The open end of a day: a dashed node and "Add a goal"."""
+    """The open end of a day: a dashed node and "Add a goal". While the whole chain is empty it is
+    the invitation to start it (``set_text`` with a *body*)."""
 
     clicked = Signal(object)
 
@@ -741,22 +773,22 @@ class AddRow(ChainRow):
         super().__init__(parent)
         self.day = day
         self.text = "Add a goal"
+        self.body = ""
         self.setFixedHeight(LINK + 26)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(self.text)
 
-    def set_text(self, text: str) -> None:
-        """Change the invitation (an empty day asks a little more)."""
-        if text != self.text:
-            self.text = text
+    def set_text(self, text: str, body: str = "") -> None:
+        """Change the invitation; with a *body* it becomes a card of its own."""
+        if (text, body) != (self.text, self.body):
+            self.text, self.body = text, body
+            self.setFixedHeight(LINK + (72 if body else 26))
             self.setAccessibleName(text)
+            self.setAccessibleDescription(body)
             self.update()
 
     def node_y(self) -> float:
-        return LINK + 11.0
-
-    def node_radius(self) -> float:
-        return _NODE_R
+        return LINK + (26.0 if self.body else 11.0)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         event.accept()
@@ -779,10 +811,32 @@ class AddRow(ChainRow):
         p.setBrush(QColor(pal.bg))
         p.drawEllipse(c, _NODE_R - 1, _NODE_R - 1)
         p.drawPixmap(c - QPointF(5, 5), icons.pixmap("plus", 10, color, self.devicePixelRatioF()))
-        p.setFont(fonts.font(13, 500))
-        p.setPen(theme.mix(pal.text_muted, pal.accent, t))
-        p.drawText(QRectF(CARD_X, c.y() - 11, self.width() - CARD_X, 22), int(Qt.AlignmentFlag.AlignVCenter), self.text)
+        if self.body:
+            self._paint_card(p, t)
+        else:
+            p.setFont(fonts.font(13, 500))
+            p.setPen(theme.mix(pal.text_muted, pal.accent, t))
+            p.drawText(QRectF(CARD_X, c.y() - 11, self.width() - CARD_X, 22), int(Qt.AlignmentFlag.AlignVCenter), self.text)
         p.end()
+
+    def _paint_card(self, p: QPainter, t: float) -> None:
+        pal = theme.palette()
+        card = QRectF(CARD_X, LINK, self.width() - CARD_X, self.height() - LINK)
+        pen = QPen(theme.mix(pal.border_strong, pal.accent, t), 1.2)
+        pen.setDashPattern([4.0, 3.5])
+        p.setPen(pen)
+        p.setBrush(theme.with_alpha(pal.surface, 0.5 + 0.5 * t))
+        p.drawRoundedRect(card.adjusted(0.6, 0.6, -0.6, -0.6), _CARD_RADIUS, _CARD_RADIUS)
+        p.drawLine(QPointF(RAIL_X + _NODE_R + 1, self.node_y()), QPointF(CARD_X, self.node_y()))
+        room = card.width() - 2 * _PAD_X
+        p.setFont(fonts.font(14, 600))
+        p.setPen(QColor(pal.text))
+        p.drawText(QRectF(card.x() + _PAD_X, card.y() + 14, room, 22), int(Qt.AlignmentFlag.AlignVCenter), self.text)
+        small = fonts.font(12, 400)
+        p.setFont(small)
+        p.setPen(QColor(pal.text_muted))
+        body = elide(self.body, QFontMetrics(small), int(room))
+        p.drawText(QRectF(card.x() + _PAD_X, card.y() + 38, room, 18), int(Qt.AlignmentFlag.AlignVCenter), body)
 
 
 class EndRow(ChainRow):

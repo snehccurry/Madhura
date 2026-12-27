@@ -85,7 +85,7 @@ __all__ = ["PlanPage", "ChainView", "DEFAULT_MINUTES", "DAYS_STEP"]
 
 log = logging.getLogger(__name__)
 
-SUBTITLE = "Your days, linked one after another. Add goals, put a time or a person on them, move them around."
+SUBTITLE = "Your days, linked one after another."
 #: Length of a goal when none is given (same as a new task in Up next).
 DEFAULT_MINUTES = 25
 #: Days shown at first, and added by "Show more days" / "Earlier days".
@@ -700,9 +700,8 @@ class PlanPage(PageScroll):
             self._line_at = None
         for d in sorted(days):
             rows += self._day_rows(d, self._days.get(d, []))
-        text = "Show everyone" if person is not None else "Show more days"
-        more = self._row(("end", "bottom"), lambda: self._make_end(text, "chevron_down", False))
-        more.button.setText(text)
+        more = self._row(("end", "bottom"), lambda: self._make_end("Show more days", "chevron_down", False))
+        more.button.setVisible(person is None)
         rows.append(more)
         self._link(rows)
         return rows
@@ -770,7 +769,7 @@ class PlanPage(PageScroll):
             rows.insert(len(rows) if index is None else min(len(rows), index + 1), self.line)
         elif open_day and not slim:
             add = self._row(("add", d), lambda: self._make_add(d))
-            add.set_text(self._add_words(d, goals))
+            add.set_text(*self._add_words(d, goals))
             rows.append(add)
         return rows
 
@@ -791,12 +790,12 @@ class PlanPage(PageScroll):
             if not isinstance(row, EndRow):
                 row.set_rail(above, below)
 
-    def _add_words(self, d: date, goals: list[PlannedTask]) -> str:
+    def _add_words(self, d: date, goals: list[PlannedTask]) -> tuple[str, str]:
         if self._person is not None:
-            return f"Add a goal with {self._person}"
-        if goals:
-            return "Add a goal"
-        return "Add the first goal of the day" if d == self.today() else "Add a goal"
+            return f"Add a goal with {self._person}", ""
+        if d == self.today() and not self._goals:
+            return "Start your chain", "Add the first thing you want to get done today. Every goal after it links on below."
+        return ("Add a goal" if goals or d != self.today() else "Add the first goal of the day"), ""
 
     def _day_words(self, d: date, slim: bool) -> tuple[str, str]:
         today = self.today()
@@ -905,9 +904,6 @@ class PlanPage(PageScroll):
 
     def show_more(self) -> None:
         """Link more days to the end."""
-        if self._person is not None:
-            self.set_person(None)
-            return
         self._last += timedelta(days=DAYS_STEP)
         self.refresh()
 
