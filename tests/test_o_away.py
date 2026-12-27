@@ -375,3 +375,21 @@ def test_sleep_while_away_offers_only_the_time_awake(octx: AppContext, idle: Idl
     assert octx.away.panel.seconds() == pytest.approx(7 * 60, abs=3)
     engine.pause()
     assert not octx.away.paused_while_away  # the user's own pause, not Madhura's
+
+
+def test_time_away_before_a_night_is_offered_for_that_day(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    """The session goes on in a row of its own the next morning; the 20 minutes belong to the old one."""
+    sid = octx.engine.start("Write", 60)
+    work(octx, idle, 5 * 60)
+    advance(octx, 20 * 60, 1)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine = octx.engine
+    engine.poll()
+    assert engine.session_id != sid and engine.focused_seconds == 0
+    idle.touch()
+    octx.away.check()
+    assert octx.away.panel.seconds() == pytest.approx(20 * 60, abs=4) and octx.away.panel_session_id == sid
+    octx.away.panel.remove()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(5 * 60, abs=4)
+    advance(octx, 30, 1)
+    assert engine.focused_seconds == pytest.approx(30, abs=1)

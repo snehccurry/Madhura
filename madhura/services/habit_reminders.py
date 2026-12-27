@@ -97,6 +97,7 @@ class HabitReminderService(QObject):
         engine = ctx.engine
         engine.state_changed.connect(self._on_engine_state)
         engine.session_finished.connect(self._on_session_finished)
+        engine.session_split.connect(lambda sid: self._on_session_finished(sid, "ended_early", True))
         ctx.events.day_changed.connect(self._on_day_changed)
         ctx.events.data_changed.connect(self._on_data_changed)
         ctx.attention.changed.connect(self._on_attention)

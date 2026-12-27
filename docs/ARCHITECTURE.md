@@ -159,6 +159,7 @@ Signals (all carry plain `str`/`int` values):
 | `break_started(int)`, `break_finished(bool)` | break length; `True` = ran out naturally while the app was live |
 | `away_detected(int)` | seconds away (sleep gap, restore gap, away at the end); only with `auto_pause`; the state is now PAUSED |
 | `gap_skipped(int)` | seconds the computer slept or Madhura was closed, not counted; the session carries on |
+| `session_split(int)` | the session goes on in a new row on a new day; id of the old row, now closed |
 
 Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `resume()`,
 `extend(minutes)`, `discard_focused(seconds)`, `finish()`, `abandon()`,
@@ -200,13 +201,19 @@ Commands: `start(task, minutes, project, planned_task_id)`, `pause(at=None)`, `r
   `focused_seconds`/`paused_seconds` in one transaction (`repo.save_engine_checkpoint`).
 - **Restore** (once at startup): `gap = now − last_alive`.
   - FOCUS whose focused-at-death already covers the plan → completed with `restored=True` (a toast, no sheet).
-  - FOCUS with a gap ≤ **120 s** → resumes, and the gap counts (a quick restart).
-  - FOCUS with a longer gap → PAUSED at `last_alive` with `away_detected(gap)`.
-  - After a restored backup (`carry_on=False`) a FOCUS session always waits PAUSED: it can be days old.
+  - FOCUS after a crash or kill with a gap ≤ **120 s** → resumes, and the gap counts.
+  - FOCUS otherwise, also after quitting for a moment (`checkpoint(clean=True)`) → carries on without
+    the gap (`gap_skipped`); with `auto_pause` on, PAUSED at `last_alive` with `away_detected(gap)`.
+  - After a restored backup (`carry_on=False`) a FOCUS session always waits PAUSED (`from_backup`): it
+    can be days old.
   - PAUSED stays paused.
   - A break resumes if it hasn't ended, otherwise IDLE silently.
   - An invalid snapshot or a missing row is discarded. Any other leftover `active` rows are
     closed as `ended_early` (or deleted under 60 s).
+- **A new day:** when focus starts again (after sleep, a restart or a pause) on a later logical day
+  than the session's, the old row is closed as `ended_early` (deleted under 60 s) and the session goes
+  on in a new row with the time that is left, so today's work counts for today. That emits
+  `session_split`, not `session_finished`: for the user nothing has ended.
 - **Natural completion order:** transaction (row ended, snapshot cleared or set to break) →
   internal state → `session_finished(id, 'completed', False)` → either `break_started` +
   `state_changed('break')` with no intermediate `'idle'`, or `state_changed('idle')`.
@@ -383,7 +390,8 @@ sequenceDiagram
 started at 01:30 belongs to the previous day. Everything "today" uses `ctx.today()` and
 `ctx.day_bounds(d)`: the goal ring, streaks, the Today card, Up next `plan_date`, carry-over, habit
 done-today and streaks, nudges' *done for today*, wrap-up and every analytics bucket. A session
-belongs to the logical date of its `started_at`. The greeting is the one exception: it follows
+belongs to the logical date of its `started_at`; one that goes on after a night gets a new row (see
+*A new day* above). The greeting is the one exception: it follows
 the real clock. `DayWatcher` (in `app.py`) emits `day_changed` when `ctx.today()` changes (60 s
 timer, after `away_detected`, on a *day starts at* change) and takes the daily backup.
 
@@ -476,7 +484,7 @@ Madhura has four kinds of surfaces, each with its own rules:
 | **Sheet** (`widgets/sheet.py`) | inside the main window, over a dimmed backdrop | one at a time with a FIFO queue; traps Tab; <kbd>Esc</kbd> closes (unless not dismissible, like onboarding); <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the primary button; page shortcuts are disabled while open |
 | **Floating panel** (`widgets/popup.py`) | its own top-level window at the screen's bottom-right | check-in, nudge, away, habit and goal reminders, completion panel and the pill |
 | **Popover** (`widgets/popover.py`) | a small card anchored to a widget in the window | custom duration, emoji picker, month calendar, … |
-| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; a deleted session is only removed when the toast expires, a goal at once (*Undo* puts it back) |
+| **Toast** (`widgets/toast.py`) | bottom of the main window | one at a time; an *Undo* action also runs on <kbd>Ctrl</kbd>+<kbd>Z</kbd>; a deleted session is only removed when the toast expires, a goal at once (*Undo* puts it back); news (`events.toast`) waits its turn, and a note that quotes the user's words (kind `words`) is never dropped |
 
 `FloatingPanel` rules (the "never steal focus" promise):
 

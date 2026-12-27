@@ -18,7 +18,8 @@ os.environ["MADHURA_NO_SOUND"] = "1"
 from collections.abc import Iterator  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
-from typing import TYPE_CHECKING  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from typing import TYPE_CHECKING, Any  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -64,6 +65,68 @@ def _no_real_ai_apps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(clients, "codex_config_file", lambda: tmp_path / "no-codex" / "config.toml")
 
 
+class _RegistryKey:
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def __enter__(self) -> _RegistryKey:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def fake_winreg(store: dict[str, dict[str, Any]]) -> SimpleNamespace:
+    """Just enough of ``winreg`` (HKCU only) for the Run / StartupApproved keys."""
+
+    def open_key(_root: int, path: str, _reserved: int = 0, _access: int = 0) -> _RegistryKey:
+        if path not in store:
+            raise FileNotFoundError(path)
+        return _RegistryKey(path)
+
+    def create_key(_root: int, path: str, _reserved: int = 0, _access: int = 0) -> _RegistryKey:
+        store.setdefault(path, {})
+        return _RegistryKey(path)
+
+    def query(key: _RegistryKey, name: str) -> tuple[Any, int]:
+        if name not in store[key.path]:
+            raise FileNotFoundError(name)
+        return store[key.path][name], 1
+
+    def set_value(key: _RegistryKey, name: str, _reserved: int, _kind: int, value: Any) -> None:
+        store[key.path][name] = value
+
+    def delete_value(key: _RegistryKey, name: str) -> None:
+        if store[key.path].pop(name, None) is None:
+            raise FileNotFoundError(name)
+
+    return SimpleNamespace(
+        HKEY_CURRENT_USER=1,
+        KEY_READ=0x20019,
+        KEY_SET_VALUE=0x0002,
+        KEY_WRITE=0x20006,
+        REG_SZ=1,
+        OpenKey=open_key,
+        CreateKeyEx=create_key,
+        QueryValueEx=query,
+        SetValueEx=set_value,
+        DeleteValue=delete_value,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_launch_at_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No test makes the copy of Madhura under test start with this computer, or takes the user's own
+    entry away: Windows gets a registry in memory, macOS a folder of the test (on Linux, tests that
+    get this far set XDG_CONFIG_HOME)."""
+    from madhura.platform import autostart
+
+    if sys.platform == "win32":
+        monkeypatch.setitem(sys.modules, "winreg", fake_winreg({}))
+    agents = tmp_path / "Library" / "LaunchAgents"
+    monkeypatch.setattr(autostart, "launch_agent_path", lambda: agents / f"{autostart.LAUNCH_AGENT_LABEL}.plist")
+
+
 @pytest.fixture(autouse=True)
 def _no_real_user_input(monkeypatch: pytest.MonkeyPatch) -> None:
     """The app's attention monitor never reads this machine's real keyboard/mouse idle time or
@@ -71,8 +134,6 @@ def _no_real_user_input(monkeypatch: pytest.MonkeyPatch) -> None:
     this, moving the mouse while the suite runs (idle < 2 s holds back firm nudges) or a
     full-screen app (busy) changes the outcome. Tests that need idle time set it themselves;
     ``madhura.platform.idle`` itself stays real for the platform tests."""
-    from types import SimpleNamespace
-
     from madhura.services import attention
 
     monkeypatch.setattr(attention, "platform_idle", SimpleNamespace(get_idle_seconds=lambda: None))

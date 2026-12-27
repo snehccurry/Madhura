@@ -127,7 +127,7 @@ A focus session in progress: the main window with the timer ring, a quiet check-
 - **"Focusing back"** optionally asks what pulled you away: Phone, Social media, Messages, Email, Browsing, Daydreaming or Other. Insights later shows your most common pulls.
 - **Adaptive spacing.** After 3 focused answers in a row the next check-in comes 1.5× later, after 6 in a row 2× later. A drift or a miss resets it.
 - **Honest scoring.** A check-in left unanswered for a minute counts as *missed*: not focused, and left out of the score. The session keeps running.
-- **It never pauses by itself.** Missed check-ins, being away or closing the laptop don't pause your session. Quitting doesn't either: the session carries on when you open Madhura again. Time the computer was asleep or Madhura was closed isn't counted as focus. Prefer the strict old way? Turn on Settings → Check-ins → *Pause when I seem away*: two misses in a row then pause the session (*"Paused · were you away?"*), and *"Back on <task>?"* keeps coming until you answer.
+- **It never pauses by itself.** Missed check-ins, being away or closing the laptop don't pause your session. Quitting doesn't either: the session carries on when you open Madhura again. Time the computer was asleep or Madhura was closed isn't counted as focus, and what you do the next morning counts for that day. Prefer the strict old way? Turn on Settings → Check-ins → *Pause when I seem away*: two misses in a row then pause the session (*"Paused · were you away?"*), and *"Back on <task>?"* keeps coming until you answer.
 - **Never stops when you're away.** By default check-ins, nudges and reminders keep coming while you're idle, away from the computer or in a full-screen app (Settings → Accountability → *Keep nudging when I'm away*). Only *Quiet for 1 hour* (tray menu) holds them back. Turn the switch off and they wait while you present, run a full-screen app or are away, and at most one check-in is shown when you're back. No check-in comes in a session's last minute. On Windows, macOS and Linux (X11), after 5+ minutes away from the keyboard Madhura asks whether to keep or remove that time.
 - **The mini timer** floats above your windows and shows the minutes left. Hover to expand it (time, task, pause and open), drag it anywhere (it snaps to screen edges and remembers its spot per monitor), double-click to open Madhura, right-click for a menu. It appears when the main window is hidden; set it to *Always* or *Never* in Settings.
 
@@ -320,7 +320,7 @@ python -m pip install .
 madhura
 ```
 
-Command-line options: `--minimized` starts in the tray, `--version` prints the version.
+Command-line options: `--minimized` starts in the tray, `--data-dir FOLDER` keeps the data in that folder, `--version` prints the version.
 `--autostart` is what *Launch at login* uses.
 
 - **Linux:** the tray and *Launch at login* (an XDG autostart entry) need a desktop with a system tray. On GNOME that means the AppIndicator extension. Under Wayland, Madhura prefers XWayland (`xcb`) when it's available, because the tray, window raising and positioning work better there, and falls back to native Wayland. Qt's `xcb` plugin needs `libxcb-cursor0`.
@@ -406,7 +406,7 @@ and keeps the previous version next to it (`….before-madhura`). *Disconnect* r
 | macOS | `~/Library/Application Support/Madhura` |
 | Linux | `$XDG_DATA_HOME/madhura` (usually `~/.local/share/madhura`) |
 
-Set the `MADHURA_DATA_DIR` environment variable to keep the data somewhere else, for example
+Set the `MADHURA_DATA_DIR` environment variable, or start Madhura with `--data-dir FOLDER`, to keep the data somewhere else, for example
 for a portable copy on a USB drive. Settings → Data → *Open folder* opens the folder. It holds:
 
 - `madhura.db`: one SQLite database with your sessions, check-ins, tasks, habits and notes.

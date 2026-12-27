@@ -157,8 +157,8 @@ class ConnectorService:
         if what:
             self._tell(what)
 
-    def _tell(self, what: str) -> None:
-        self._ctx.events.toast.emit(f"{self._client} {what}", "info")
+    def _tell(self, what: str, kind: str = "info") -> None:
+        self._ctx.events.toast.emit(f"{self._client} {what}", kind)
 
     # ------------------------------------------------------------------ lookups
     def _day(self, args: Mapping[str, Any]) -> date:
@@ -534,9 +534,9 @@ class ConnectorService:
             raise _Refused("for must be goal, habit, session or nudges.")
         # The words themselves: the user sees at once if they aren't theirs, or what went away.
         if fear:
-            self._tell(f"saved your words: “{fear}”")
+            self._tell(f"saved your words: “{fear}”", "words")
         elif before:
-            self._tell(f"removed your words: “{before}”")
+            self._tell(f"removed your words: “{before}”", "words")
         return {"for": name, "what_if_i_dont": fear}
 
     # ================================================================== focus

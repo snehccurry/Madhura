@@ -183,6 +183,15 @@ def test_settings_page_connects_and_disconnects(octx: AppContext, claude_files: 
         button.click()
         qtbot.waitUntil(lambda: button.isEnabled(), timeout=5000)
         assert octx.window.toasts[-1][1] == "error" and claude_files[0].read_text() == "{oops"
+        # The row keeps saying it, until the next try.
+        page.on_shown()
+        assert row.description_label.text() == octx.window.toasts[-1][0] and "a mistake in it" in row.description_label.text()
+        assert row.description_label.property("tone") == "warning" and button.text() == "Connect"
+        claude_files[0].write_text("{}")
+        button.click()
+        assert "mistake" not in row.description_label.text()
+        qtbot.waitUntil(lambda: button.text() == "Disconnect", timeout=5000)
+        assert row.description_label.text() == "Connected"
     finally:
         page.deleteLater()
 
@@ -217,6 +226,63 @@ def test_an_emptied_file_is_not_taken_for_a_new_one(claude_files: list[Path], co
     with pytest.raises(ClientError, match="is empty now.*before-madhura"):
         client.set(True)
     assert _copy(path).read_text(encoding="utf-8") == old and path.read_text() == ""
+
+
+@pytest.mark.parametrize("before", [None, "", "\n", "{}"])
+@pytest.mark.parametrize("app", ["claude", "codex"])
+def test_a_file_with_nothing_but_madhura_connects_again_and_again(
+    claude_files: list[Path], codex_file: Path, app: str, before: str | None
+) -> None:
+    """The user never had settings of their own: there is nothing to keep, and nothing to put back."""
+    client, path = (CLAUDE, claude_files[0]) if app == "claude" else (CODEX, codex_file)
+    if before is not None and not (app == "codex" and before == "{}"):
+        path.write_text(before, encoding="utf-8")
+    for _ in range(3):
+        client.set(True)
+        assert client.state() == CONNECTED
+        client.set(False)
+        assert client.state() == NOT_CONNECTED
+    assert not list(path.parent.glob("*before-madhura*"))
+    if app == "claude":
+        path.write_text("", encoding="utf-8")
+        client.set(True)  # emptied, but nothing was lost
+        assert client.state() == CONNECTED
+
+
+@pytest.mark.parametrize("app", ["claude", "codex"])
+def test_a_copy_that_holds_only_madhura_is_no_copy(claude_files: list[Path], codex_file: Path, app: str) -> None:
+    """Such copies were made before; they must neither lock the user out nor stand for their settings."""
+    client, path = (CLAUDE, claude_files[0]) if app == "claude" else (CODEX, codex_file)
+    client.set(True)
+    _copy(path).write_bytes(path.read_bytes())
+    path.write_text("", encoding="utf-8")
+    client.set(True)
+    assert client.state() == CONNECTED
+    client.set(False)
+    mine = '{"mcpServers": {"mine": {"command": "npx"}}}' if app == "claude" else 'model = "x"\n'
+    path.write_text(mine, encoding="utf-8")
+    client.set(True)
+    assert _copy(path).read_text(encoding="utf-8") == mine
+
+
+@pytest.mark.parametrize("app", ["claude", "codex"])
+def test_an_emptied_file_names_the_newest_copy(claude_files: list[Path], codex_file: Path, app: str) -> None:
+    if app == "claude":
+        client, path = CLAUDE, claude_files[0]
+        old, new = '{"theme": "dark"}', '{"theme": "dark", "mcpServers": {"mine": {"command": "npx"}}}'
+    else:
+        client, path = CODEX, codex_file
+        old, new = 'model = "x"\n', 'model = "x"\n[mcp_servers.mine]\ncommand = "npx"\n'
+    path.write_text(old, encoding="utf-8")
+    client.set(True)
+    client.set(False)
+    path.write_text(new, encoding="utf-8")  # months later, with servers of their own
+    client.set(True)
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ClientError) as said:
+        client.set(True)
+    named = next(c for c in path.parent.iterdir() if f"in {c.name}. Put" in str(said.value))
+    assert named.read_text(encoding="utf-8") == new and _copy(path).read_text(encoding="utf-8") == old
 
 
 def test_codex_comments_below_our_entry_stay(codex_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:

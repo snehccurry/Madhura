@@ -87,6 +87,9 @@ class FocusEngine(QObject):
     #: Seconds of sleep / not running that were left out of a session that carried on (see
     #: :meth:`_carry_on`); the state is still FOCUS.
     gap_skipped = Signal(int)
+    #: The session goes on in a row of its own on a new day (see :meth:`_split_day`): id of the row
+    #: of the day before, which is closed. For the user nothing has ended.
+    session_split = Signal(int)
 
     def __init__(self, repo: Any, settings_store: Any, clock: Clock, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -148,6 +151,7 @@ class FocusEngine(QObject):
         self._segment_start: float | None = None
         self._paused_before = 0.0
         self._pause_start: float | None = None
+        self._from_backup = False
 
     def _reset_break_fields(self) -> None:
         self._break_total = 0
@@ -255,6 +259,11 @@ class FocusEngine(QObject):
         return self._clock.now() - timedelta(seconds=max(0.0, self._clock.time() - self._pause_start))
 
     @property
+    def from_backup(self) -> bool:
+        """True while a session that came with a restored backup waits for the user (PAUSED)."""
+        return self._from_backup
+
+    @property
     def started_at(self) -> datetime | None:
         """Session start (naive local) while FOCUS/PAUSED."""
         return self._started_at if self.is_active else None
@@ -329,8 +338,10 @@ class FocusEngine(QObject):
             "last_alive": now,
         }
 
-    def _write_checkpoint(self, now: float) -> None:
+    def _write_checkpoint(self, now: float, *, clean: bool = False) -> None:
         snapshot = self._snapshot(now)
+        if snapshot is not None and clean:
+            snapshot["clean"] = True
         if self.is_active and self._session_id is not None:
             self._repo.save_engine_checkpoint(
                 snapshot,
@@ -343,17 +354,18 @@ class FocusEngine(QObject):
             self._repo.save_engine_checkpoint(snapshot, None)
         self._last_heartbeat = now
 
-    def _persist(self, now: float | None = None) -> None:
+    def _persist(self, now: float | None = None, *, clean: bool = False) -> None:
         if now is None:
             now = self._clock.time()
         try:
-            self._write_checkpoint(now)
+            self._write_checkpoint(now, clean=clean)
         except sqlite3.Error:
             log.exception("Engine checkpoint failed")
 
-    def checkpoint(self) -> None:
-        """Write the snapshot + session row now (quit / commitDataRequest)."""
-        self._persist()
+    def checkpoint(self, *, clean: bool = False) -> None:
+        """Write the snapshot + session row now. ``clean``: Madhura is being closed (quit /
+        commitDataRequest), so no time after this moment is focus; the next write takes it back."""
+        self._persist(clean=clean)
 
     # ================================================================== emission helpers
 
@@ -529,15 +541,22 @@ class FocusEngine(QObject):
         if self._state is not EngineState.PAUSED:
             return
         now = self._clock.time()
-        if self._pause_start is not None:
-            self._paused_before += max(0.0, now - self._pause_start)
+        at = self._pause_start if self._pause_start is not None else now
         self._pause_start = None
+        self._from_backup = False
         self._segment_start = now
         self._state = EngineState.FOCUS
-        self._persist(now)
+        closed = self._split_day(at, now)
+        if closed is None:
+            self._paused_before += max(0.0, now - at)
+            self._persist(now)
         gen = self._bump()
         self._last_poll = now
         self._arm()
+        if closed is not None:
+            self.session_split.emit(closed)
+            if self._gen != gen:
+                return
         self._emit_state()
         if self._gen == gen:
             self._emit_tick()
@@ -758,21 +777,66 @@ class FocusEngine(QObject):
         seg = self._segment_start if self._segment_start is not None else at
         gap = max(0.0, now - at)
         self._focused_before = min(float(self._planned), self._focused_before + max(0.0, at - seg))
-        self._paused_before += gap
         self._segment_start = now
         self._pause_start = None
         self._state = EngineState.FOCUS
-        self._persist(now)
+        closed = self._split_day(at, now)
+        if closed is None:
+            self._paused_before += gap
+            self._persist(now)
         gen = self._bump()
         self._last_poll = now
         self._arm()
         log.info("Not running for %.0f s during focus; session carried on without that time", gap)
+        if closed is not None:
+            self.session_split.emit(closed)
+            if self._gen != gen:
+                return
         self._emit_state()
         if self._gen != gen:
             return
         self.gap_skipped.emit(int(round(gap)))
         if self._gen == gen:
             self._emit_tick()
+
+    def _split_day(self, at: float, now: float) -> int | None:
+        """Focus starts again at *now* after it stopped at *at*. On a later logical day it goes on in
+        a row of its own, so that today's work counts for today and not for the day it was started:
+        the old row ends at *at* (or goes, under 60 s), the new one gets the time that is left.
+        Returns the id of the old row, None when it is still the same day."""
+        old, started = self._session_id, self._started_at
+        today = self._clock.now().replace(microsecond=0)
+        hour = int(getattr(self._cfg(), "day_start_hour", 4))
+        if old is None or started is None or logical_date(started, hour) >= logical_date(today, hour):
+            return None
+        before = (self._planned, self._focused_before, self._paused_before)
+        planned, focused, paused = before
+        try:
+            with self._repo.transaction():
+                self._planned = max(1, math.ceil(planned - focused - _EPS))
+                self._session_id = self._repo.create_session(
+                    self._task, self._project, self._planned_task_id, today, self._planned, self._fear
+                )
+                if focused < MIN_SAVED_FOCUS_SECONDS:
+                    self._repo.delete_session(old)
+                else:
+                    self._repo.update_session(
+                        old,
+                        ended_at=today - timedelta(seconds=max(0.0, now - at)),
+                        focused_seconds=focused,
+                        paused_seconds=paused,
+                        outcome=Outcome.ENDED_EARLY,
+                    )
+                self._started_at = today
+                self._focused_before = self._paused_before = 0.0
+                self._write_checkpoint(now)
+        except sqlite3.Error:
+            log.exception("Could not start a new day for the session")
+            self._session_id, self._started_at = old, started
+            self._planned, self._focused_before, self._paused_before = before
+            return None
+        log.info("A new day: session %s goes on as %s", old, self._session_id)
+        return old
 
     def _shift_anchors(self, delta: float) -> None:
         if self._segment_start is not None:
@@ -985,7 +1049,7 @@ class FocusEngine(QObject):
             ended = self._clock.now() - timedelta(seconds=max(0.0, now - completion))
             self._end_session(Outcome.COMPLETED, float(self._planned), now, ended_at=ended, restored=True)
             return
-        if carry_on and gap <= RESTORE_RESUME_GAP_SECONDS:
+        if carry_on and gap <= RESTORE_RESUME_GAP_SECONDS and not snap.get("clean"):
             self._persist(now)
             self._bump()
             self._arm()
@@ -998,6 +1062,7 @@ class FocusEngine(QObject):
         self._focused_before = min(float(self._planned), focused_at_death)
         self._segment_start = None
         self._pause_start = last_alive
+        self._from_backup = not carry_on
         self._state = EngineState.PAUSED
         self._persist(now)
         gen = self._bump()

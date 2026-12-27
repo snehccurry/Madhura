@@ -4,6 +4,7 @@
   ``"<exe>" --autostart`` when frozen; ``"<pythonw.exe next to python>" -m madhura --autostart`` when
   installed into site-packages; from a source checkout, ``"<pythonw.exe>" -c "<SOURCE_BOOTSTRAP>"
   "<checkout>" --autostart`` (Run entries start in System32, where ``-m madhura`` can't find it).
+  With the data in a folder of the user's own, ``--data-dir "<folder>"`` follows (on every OS).
   The user can switch the entry off in Task Manager / Settings › Apps › Startup; Windows records
   that in ``…\\Explorer\\StartupApproved\\Run`` (first byte odd, e.g. ``0x03`` = disabled), which
   :func:`status` reports as ``"disabled_by_os"``.
@@ -101,20 +102,37 @@ def _win_quote(arg: str) -> str:
     return '"' + arg + "\\" * trailing + '"'
 
 
-def windows_command(executable: str, frozen: bool, *, use_pythonw: bool = True, source_root: str | None = None) -> str:
+def _data_args() -> list[str]:
+    """``--data-dir FOLDER`` when Madhura was started with a data folder of its own: login passes no
+    options or variables on, so the entry has to name it or the usual folder would open."""
+    from madhura import paths
+
+    folder = paths.custom_data_dir()
+    return [] if folder is None else ["--data-dir", str(folder)]
+
+
+def windows_command(
+    executable: str,
+    frozen: bool,
+    *,
+    use_pythonw: bool = True,
+    source_root: str | None = None,
+    data_dir: str | None = None,
+) -> str:
     """The Run-key command line.
 
     Frozen: ``"<exe>" --autostart``. Otherwise the interpreter (``pythonw.exe`` next to *executable*,
     or *executable* itself when ``use_pythonw`` is False, e.g. pythonw is missing) with
     ``-m madhura --autostart``, or — for a source checkout at *source_root* —
-    ``-c "<SOURCE_BOOTSTRAP>" "<source_root>" --autostart``.
+    ``-c "<SOURCE_BOOTSTRAP>" "<source_root>" --autostart``. A *data_dir* goes last.
     """
+    options = AUTOSTART_FLAG if data_dir is None else f"{AUTOSTART_FLAG} --data-dir {_win_quote(data_dir)}"
     if frozen:
-        return f'"{executable}" {AUTOSTART_FLAG}'
+        return f'"{executable}" {options}'
     interpreter = pythonw_path(executable) if use_pythonw else executable
     if source_root:
-        return f'"{interpreter}" -c "{SOURCE_BOOTSTRAP}" {_win_quote(source_root)} {AUTOSTART_FLAG}'
-    return f'"{interpreter}" -m madhura {AUTOSTART_FLAG}'
+        return f'"{interpreter}" -c "{SOURCE_BOOTSTRAP}" {_win_quote(source_root)} {options}'
+    return f'"{interpreter}" -m madhura {options}'
 
 
 def _windows_interpreter() -> str:
@@ -163,11 +181,12 @@ def launch_command() -> list[str]:
     """argv used to start Madhura at login on this OS: the frozen exe, or the interpreter running
     ``-m madhura`` (Linux sets the entry's working folder instead; Windows can't, so a checkout
     there gets :data:`SOURCE_BOOTSTRAP`)."""
+    options = [AUTOSTART_FLAG, *_data_args()]
     if _frozen():
-        return [sys.executable, AUTOSTART_FLAG]
+        return [sys.executable, *options]
     if _IS_WINDOWS:
-        return [_windows_interpreter(), *_module_args(_source_root()), AUTOSTART_FLAG]
-    return [sys.executable, "-m", "madhura", AUTOSTART_FLAG]
+        return [_windows_interpreter(), *_module_args(_source_root()), *options]
+    return [sys.executable, "-m", "madhura", *options]
 
 
 def relaunch_command(argv: Sequence[str] | None = None) -> list[str]:
@@ -249,9 +268,11 @@ def _read_value(subkey: str) -> Any:
 
 def _expected_windows_command() -> str:
     exe = sys.executable
+    folder = next(iter(_data_args()[1:]), None)
     if _frozen():
-        return windows_command(exe, True)
-    return windows_command(exe, False, use_pythonw=os.path.exists(pythonw_path(exe)), source_root=_source_root())
+        return windows_command(exe, True, data_dir=folder)
+    pythonw = os.path.exists(pythonw_path(exe))
+    return windows_command(exe, False, use_pythonw=pythonw, source_root=_source_root(), data_dir=folder)
 
 
 def _windows_status() -> str:

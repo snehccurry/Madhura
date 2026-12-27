@@ -623,3 +623,46 @@ def test_question_left_open_over_sleep_is_not_a_miss(octx: AppContext) -> None: 
     assert str(octx.engine.state) == "focus"
     assert ck.prompt_mode is None and records(octx) == []
     assert ck.seconds_until_next() == pytest.approx(BASE, abs=1)
+
+
+# --------------------------------------------------------------------------- waking up
+
+
+@pytest.mark.parametrize("first", ["attention", "retest", "engine"])
+def test_quiet_mode_that_ended_during_a_sleep_asks_nothing_on_waking(
+    octx: AppContext, monkeypatch: pytest.MonkeyPatch, first: str  # noqa: F811
+) -> None:
+    """Whichever timer comes first after waking, the sleep is left out before anything is asked."""
+    ck = octx.checkins
+    heard: list[str] = []
+    monkeypatch.setattr(octx.sound, "play", heard.append)
+    asked: list[str] = []
+    ck.prompt_opened.connect(asked.append)
+    start(octx, 120)
+    octx.attention.set_quiet(60)
+    advance(octx, BASE + 60)
+    assert ck.is_deferred and not asked
+    octx.clock.advance(70 * 60)  # type: ignore[attr-defined]
+    {"attention": octx.attention.refresh, "retest": ck._defer_timer.timeout.emit, "engine": octx.engine.poll}[first]()
+    octx.attention.refresh()
+    QApplication.processEvents()
+    assert not asked and not heard and ck.prompt_mode is None and not ck.is_deferred
+    assert octx.engine.focused_seconds == pytest.approx(BASE + 60, abs=1) and records(octx) == []
+    advance(octx, BASE - 10)
+    assert not asked
+    advance(octx, 15)
+    assert asked == ["popup"]  # the next one, a full interval later
+
+
+def test_a_question_left_open_over_night_is_gone(octx: AppContext) -> None:  # noqa: F811
+    ck = octx.checkins
+    old = start(octx, 60)
+    run_to_prompt(octx)
+    asked: list[str] = []
+    ck.prompt_opened.connect(asked.append)
+    ck.begin_reason()  # "Focusing back" was clicked, and the lid closed
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    octx.engine.poll()
+    assert octx.engine.session_id != old
+    assert ck.prompt_mode is None and not asked and records(octx) == records(octx, old) == []
+    assert ck.seconds_until_next() == pytest.approx(BASE)

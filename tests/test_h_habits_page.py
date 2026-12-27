@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_h_support import (
     TODAY,
@@ -234,6 +235,42 @@ def test_keyboard_navigation_space_skip_edit(hshell: AppContext) -> None:
     sheet = win_of(ctx).sheet_host.current()
     assert isinstance(sheet, HabitEditorSheet) and sheet.habit is not None and sheet.habit.id == order[0]
     assert ids  # silence
+
+
+def test_the_reminder_shown_with_a_new_time_is_saved_with_it(hshell: AppContext) -> None:
+    """The sheet shows a time with its reminder; an AI app takes both away meanwhile."""
+    ctx = hshell
+    hid = add_habit(ctx, "Read", time="08:00", reminder=True, urgent=True, cue="After tea")
+    page = habits_page(ctx)
+    row = page.row(hid)
+    row.setFocus()
+
+    def edit() -> HabitEditorSheet:
+        key(page.row(hid), Qt.Key.Key_E)
+        pump(10)
+        sheet = win_of(ctx).sheet_host.current()
+        assert isinstance(sheet, HabitEditorSheet)
+        return sheet
+
+    sheet = edit()
+    ctx.repo.update_habit(hid, time=None, reminder=False, urgent=False)  # what save_habit(time="") writes
+    ctx.events.data_changed.emit("habits")
+    hours = sheet.time_field.time_edit
+    hours.setFocus()
+    hours.setSelectedSection(hours.Section.HourSection)
+    QTest.keyClicks(hours, "10")
+    assert sheet.reminder_toggle.isChecked() and sheet.urgent_toggle.isChecked()
+    QTest.mouseClick(sheet.save_button, Qt.MouseButton.LeftButton)
+    pump(10)
+    saved = ctx.repo.get_habit(hid)
+    assert (saved.time, saved.reminder, saved.urgent, saved.cue) == ("10:00", True, True, "After tea")
+    # A change to something else still leaves the time and its reminder as they are now.
+    sheet = edit()
+    ctx.repo.update_habit(hid, time=None, reminder=False, urgent=False)
+    sheet.cue_field.set_text("After lunch")
+    QTest.mouseClick(sheet.save_button, Qt.MouseButton.LeftButton)
+    saved = ctx.repo.get_habit(hid)
+    assert (saved.time, saved.reminder, saved.urgent, saved.cue) == (None, False, False, "After lunch")
 
 
 def test_all_done_summary(hshell: AppContext) -> None:

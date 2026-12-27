@@ -690,6 +690,8 @@ class HabitEditorSheet(SheetContent):
             hid = self._habit.id
             # Only what was changed here: the rest may have changed meanwhile, from an AI app or a reminder.
             changed = {k: v for k, v in data.items() if v != self._opened[k]}
+            if changed.keys() & {"time", "reminder", "urgent"}:  # they go together, as the sheet shows them
+                changed.update({k: data[k] for k in ("time", "reminder", "urgent")})
             if changed:
                 ctx.repo.update_habit(hid, **changed)
         self._saved_id = hid

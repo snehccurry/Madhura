@@ -6,13 +6,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from conftest import fake_winreg
+
 from madhura import __version__, paths
 from madhura.platform import autostart
+
+
+_CUSTOM_DATA_DIR = paths.custom_data_dir
 
 
 def _split_windows(cmd: str) -> list[str]:
@@ -49,52 +53,10 @@ def _split_windows(cmd: str) -> list[str]:
     return args
 
 
-class _Key:
-    def __init__(self, path: str) -> None:
-        self.path = path
-
-    def __enter__(self) -> _Key:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        return None
-
-
-def _fake_winreg(store: dict[str, dict[str, Any]]) -> SimpleNamespace:
-    """Just enough of ``winreg`` (HKCU only) for the Run / StartupApproved keys."""
-
-    def open_key(_root: int, path: str, _reserved: int = 0, _access: int = 0) -> _Key:
-        if path not in store:
-            raise FileNotFoundError(path)
-        return _Key(path)
-
-    def create_key(_root: int, path: str, _reserved: int = 0, _access: int = 0) -> _Key:
-        store.setdefault(path, {})
-        return _Key(path)
-
-    def query(key: _Key, name: str) -> tuple[Any, int]:
-        if name not in store[key.path]:
-            raise FileNotFoundError(name)
-        return store[key.path][name], 1
-
-    def set_value(key: _Key, name: str, _reserved: int, _kind: int, value: Any) -> None:
-        store[key.path][name] = value
-
-    def delete_value(key: _Key, name: str) -> None:
-        if store[key.path].pop(name, None) is None:
-            raise FileNotFoundError(name)
-
-    return SimpleNamespace(
-        HKEY_CURRENT_USER=1,
-        KEY_READ=0x20019,
-        KEY_SET_VALUE=0x0002,
-        REG_SZ=1,
-        OpenKey=open_key,
-        CreateKeyEx=create_key,
-        QueryValueEx=query,
-        SetValueEx=set_value,
-        DeleteValue=delete_value,
-    )
+@pytest.fixture(autouse=True)
+def standard_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The commands below are those of a Madhura that keeps its data in the standard folder."""
+    monkeypatch.setattr(paths, "custom_data_dir", lambda: None)
 
 
 @pytest.fixture
@@ -149,7 +111,7 @@ def test_windows_checkout_command_stays_short() -> None:
 def test_windows_source_checkout_registers_a_command_that_finds_the_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run-key entries start in System32, so ``-m madhura`` alone can't find a checkout."""
     store: dict[str, dict[str, Any]] = {}
-    monkeypatch.setitem(sys.modules, "winreg", _fake_winreg(store))
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg(store))
     monkeypatch.setattr(autostart, "_IS_WINDOWS", True)
     monkeypatch.setattr(autostart, "_IS_LINUX", False)
     monkeypatch.delattr(sys, "frozen", raising=False)
@@ -240,6 +202,40 @@ def test_launch_command_from_source_and_frozen(monkeypatch: pytest.MonkeyPatch) 
     assert autostart.launch_command() == [sys.executable, "-m", "madhura", "--autostart"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert autostart.launch_command() == [sys.executable, "--autostart"]
+
+
+@pytest.mark.parametrize("frozen", [True, False])
+@pytest.mark.parametrize("system", ["windows", "linux"])
+def test_login_opens_the_data_folder_madhura_was_started_with(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, system: str, frozen: bool
+) -> None:
+    """``madhura --data-dir FOLDER``, then Launch at login: the entry starts that same Madhura."""
+    from madhura import app
+    from madhura.connector import server
+
+    monkeypatch.setattr(paths, "custom_data_dir", _CUSTOM_DATA_DIR)
+    monkeypatch.setenv(paths.ENV_DATA_DIR, "")  # put back afterwards, whatever main() sets
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    store: dict[str, dict[str, Any]] = {}
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg(store))
+    monkeypatch.setattr(autostart, "_IS_WINDOWS", system == "windows")
+    monkeypatch.setattr(autostart, "_IS_LINUX", system == "linux")
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(server, "run", lambda: 0)  # main() goes no further than its options
+    folder = tmp_path / "My Madhura"
+    assert app.main(["madhura", "--data-dir", str(folder), "--mcp"]) == 0
+
+    assert autostart.set_enabled(True) and autostart.status() == "on"
+    if system == "windows":
+        words = _split_windows(store[autostart.RUN_KEY]["Madhura"])
+        assert words[1:] == autostart.launch_command()[1:]
+    else:
+        assert autostart.desktop_exec(autostart.launch_command()) in autostart.desktop_file_path().read_text(encoding="utf-8")
+        words = autostart.launch_command()
+    options = app.parse_args(words[1:])
+    assert options.autostart and options.data_dir == str(folder)
+    monkeypatch.setattr(paths, "custom_data_dir", lambda: None)
+    assert autostart.status() == "needs_repair"  # it starts another Madhura than the one asking
 
 
 def test_relaunch_command_drops_background_flags(monkeypatch: pytest.MonkeyPatch) -> None:
