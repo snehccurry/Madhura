@@ -474,3 +474,13 @@ def test_words_without_a_goal_are_there_again_after_quitting(restart: Any) -> No
         _back_to_idle(ctx)
         ctx = restart(ctx)  # used: the next goal is offered again
         assert (_card(ctx).planned_task_id(), _card(ctx).fear_field.text()) == (client, "")
+
+
+def test_resetting_all_data_also_clears_the_card(restart: Any) -> None:
+    ctx = restart()
+    QTest.keyClicks(_card(ctx).task_field.line_edit, "Email Bob")
+    _type_words(ctx, "Bob is angry")
+    _shortcut(ctx, "Ctrl+5")
+    assert win_of(ctx).pages["settings"].reset_all_data()  # type: ignore[attr-defined]
+    ctx = restart(ctx)
+    assert _card(ctx).task_field.text() == _card(ctx).fear_field.text() == ""

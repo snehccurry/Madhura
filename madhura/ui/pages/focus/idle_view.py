@@ -2264,6 +2264,8 @@ class IdleView(PageScroll):
         return set(self._dirty)
 
     def _on_data_changed(self, kind: str) -> None:
+        if kind == "all":
+            self.plan_card.prefill(None)  # everything was deleted, so what was typed goes too
         sections = _DATA_SECTIONS.get(kind)
         if sections:
             self.mark_dirty(sections)
