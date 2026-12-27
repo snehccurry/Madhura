@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from test_o_support import advance, octx  # noqa: F401
+from test_shell_support import shell, tray_shell  # noqa: F401
 
 from madhura.connector import catalog
 from madhura.context import AppContext
@@ -277,6 +278,46 @@ def test_every_change_to_a_session_is_announced(ai: Caller) -> None:
     ):
         ai("change_focus", **args)
         assert words in ai.toasts[-1]
+
+
+def _notes(ctx: AppContext) -> list[str]:
+    """Every toast the user gets to see, one after another."""
+    host = ctx.window.toasts  # type: ignore[union-attr]
+    seen = []
+    while host.is_showing():
+        seen.append(host.widget().label.text())
+        host.dismiss()
+    return seen
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_all_saved_words_are_shown_one_after_another(tray_shell: AppContext, hidden: bool) -> None:  # noqa: F811
+    ctx, window = tray_shell, tray_shell.window
+    ctx.settings.update(connector_enabled=True)
+    window.show_main()
+    if hidden:
+        window.hide_main()
+    ai = Caller(ctx)
+    words = ["They'll find another freelancer, I miss the rent and have to ask my brother for money again", HAIR, "She stops calling"]
+    for text in words:
+        goal = ctx.repo.add_task(text[:5])
+        ai("set_what_if_i_dont", **{"for": "goal", "id": goal, "words": text, "said_by_the_user": True})
+    ai("set_what_if_i_dont", **{"for": "goal", "id": goal, "words": "", "said_by_the_user": True})
+    for i in range(6):
+        ai("add_goals", goals=[{"title": f"Goal {i}"}])
+    window.show_main()
+    notes = _notes(ctx)
+    assert notes[:4] == [*(f"Claude saved your words: “{w}”" for w in words), "Claude removed your words: “She stops calling”"]
+    assert notes[4:] == ["Claude added a goal"] * 3
+
+
+def test_a_note_does_not_hide_what_madhura_says(shell: AppContext) -> None:  # noqa: F811
+    shell.settings.update(connector_enabled=True)
+    shell.window.show_main()
+    ai = Caller(shell)
+    ai("start_focus", title="Write")
+    assert ai("change_focus", action="finish")["saved"] is False
+    assert _notes(shell) == ["Too short to save", "Claude finished “Write”"]
 
 
 def test_a_goal_being_deleted_is_gone_for_the_ai(ai: Caller) -> None:

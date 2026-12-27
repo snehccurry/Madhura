@@ -631,6 +631,7 @@ class SettingsPage(PageScroll):
         self.client_rows: dict[str, SettingsRow] = {}
         self.client_buttons: dict[str, Button] = {}
         self._client_busy: str | None = None
+        self._client_errors: dict[str, tuple[bool, str]] = {}  # app → (connecting?, why that failed)
         for client in clients.CLIENTS:
             button = Button("Connect", "secondary")
             button.setMinimumWidth(_ACTION_MIN_WIDTH)
@@ -653,6 +654,9 @@ class SettingsPage(PageScroll):
                 clients.OUTDATED: ("Connected to an older copy of Madhura.", "Reconnect", "warning"),
                 clients.NOT_INSTALLED: ("Not found on this computer.", "Connect", None),
             }.get(state, ("Not connected", "Connect", None))
+            wanted, error = self._client_errors.get(client.key, (False, ""))
+            if error and wanted != (state == clients.CONNECTED):  # still so, and there can be something to do first
+                text, tone = error, "warning"
             button = self.client_buttons[client.key]
             button.setText("Working…" if busy else action)
             button.setEnabled(self._client_busy is None and state != clients.NOT_INSTALLED)
@@ -666,6 +670,7 @@ class SettingsPage(PageScroll):
     def set_client(self, client: clients.Client, *, connect: bool) -> threading.Thread:
         """Connect or disconnect an AI app in the background (its own command can take seconds)."""
         self._client_busy = client.key
+        self._client_errors.pop(client.key, None)
         self._refresh_clients()
 
         def work() -> None:
@@ -690,6 +695,7 @@ class SettingsPage(PageScroll):
         self._client_busy = None
         client = next(c for c in clients.CLIENTS if c.key == key)
         if error:
+            self._client_errors[key] = (connect, error)
             self._toast(error, "error")
         elif connect:
             self._set("connector_enabled", True)

@@ -183,6 +183,15 @@ def test_settings_page_connects_and_disconnects(octx: AppContext, claude_files: 
         button.click()
         qtbot.waitUntil(lambda: button.isEnabled(), timeout=5000)
         assert octx.window.toasts[-1][1] == "error" and claude_files[0].read_text() == "{oops"
+        # The row keeps saying it, until the next try.
+        page.on_shown()
+        assert row.description_label.text() == octx.window.toasts[-1][0] and "a mistake in it" in row.description_label.text()
+        assert row.description_label.property("tone") == "warning" and button.text() == "Connect"
+        claude_files[0].write_text("{}")
+        button.click()
+        assert "mistake" not in row.description_label.text()
+        qtbot.waitUntil(lambda: button.text() == "Disconnect", timeout=5000)
+        assert row.description_label.text() == "Connected"
     finally:
         page.deleteLater()
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QAbstractAnimation, QElapsedTimer, QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QAbstractAnimation, QElapsedTimer, QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QKeySequence, QPainter, QPaintEvent, QShortcut
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QWidget
 
@@ -23,13 +23,18 @@ except ImportError:  # pragma: no cover
         return True
 
 
-__all__ = ["ToastHost", "TOAST_KINDS", "UNDO_TEXT"]
+__all__ = ["ToastHost", "TOAST_KINDS", "UNDO_TEXT", "WORDS"]
 
-TOAST_KINDS = ("info", "success", "warning", "error")
-_HEIGHT = 36
+#: Kind of a note that quotes the user's own words: looks like "info", and is never dropped or lost
+#: to another toast, so they see every time what was saved in their name.
+WORDS = "words"
+TOAST_KINDS = ("info", "success", "warning", "error", WORDS)
+_HEIGHT = 36  # of one line; more lines make the pill taller
 _MARGIN = 14  # shadow margin
 _BOTTOM = 24
 _MAX_TEXT = 420
+_MAX_LINES = 8  # the longest "What if I don't?" fits, whatever it is made of
+_MS_PER_CHAR = 50  # a long text stays long enough to read
 
 #: An action with this label is an undo: besides the click it runs on Ctrl+Z (⌘Z) while it shows.
 UNDO_TEXT = "Undo"
@@ -127,7 +132,15 @@ class _ToastWidget(QWidget):
     def configure(self, text: str, kind: str, action_text: str | None, shortcut: str = "") -> None:
         self.kind = kind if kind in _KIND_ICONS or kind == "info" else "info"
         fm = QFontMetrics(self.label.font())
-        shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, _MAX_TEXT)
+        shown, wide, high = text, fm.horizontalAdvance(text), fm.height()
+        wraps = wide > _MAX_TEXT
+        if wraps:
+            box = fm.boundingRect(QRect(0, 0, _MAX_TEXT, 10_000), int(Qt.TextFlag.TextWordWrap), text)
+            wide, high = box.width() + 2, box.height()
+            if wide > _MAX_TEXT + 2 or high > _MAX_LINES * fm.lineSpacing():  # one endless word, or a whole page
+                wraps, shown = False, fm.elidedText(text, Qt.TextElideMode.ElideRight, _MAX_TEXT)
+                wide, high = fm.horizontalAdvance(shown), fm.height()
+        self.label.setWordWrap(wraps)
         self.label.setText(shown)
         self.label.setToolTip(text if shown != text else "")
         self.setAccessibleName(text)
@@ -140,8 +153,8 @@ class _ToastWidget(QWidget):
             self.action.show()
         else:
             self.action.hide()
-        width = left + fm.horizontalAdvance(shown) + right + (self.action.width() + 6 if action_text else 0)
-        self.setFixedWidth(width)
+        width = left + wide + right + (self.action.width() + 6 if action_text else 0)
+        self.setFixedSize(width, max(_HEIGHT, high + 18) + 2 * _MARGIN)
         self._sync_palette()
 
     def _sync_palette(self) -> None:
@@ -176,7 +189,7 @@ class _ToastWidget(QWidget):
             if not pal.is_dark:
                 col = {"success": "#3CCB8F", "warning": "#F2B84B"}.get(self.kind, "#F0616D")
             pm = icons.pixmap(_KIND_ICONS[self.kind], 16, col, self.devicePixelRatioF())
-            p.drawPixmap(int(card.left() + 16), int(card.top() + (_HEIGHT - 16) / 2), pm)
+            p.drawPixmap(int(card.left() + 16), int(card.top() + (card.height() - 16) / 2), pm)
         p.end()
 
 
@@ -186,8 +199,9 @@ class ToastHost(QObject):
     with the page column rather than with page + sidebar).
 
     ``show(...)`` returns a token. A new toast replaces the current one (which then *expires*),
-    except with ``wait=True`` while the current one offers an action: news from elsewhere must not
-    take the user's Undo away, so it is shown afterwards.
+    except with ``wait=True``: news from elsewhere must not take the user's Undo away or hide what
+    was just said, so it is shown afterwards. Of the plain ones waiting only the newest few are kept;
+    one of kind :data:`WORDS` always gets its turn, and comes back when a new toast replaces it.
     Hovering pauses the countdown. A toast shown while the window is hidden or minimized (e.g.
     the "finished while Madhura was closed" notice at an autostart into the tray) waits: its
     countdown starts when the window is next shown. Signals: ``expired(int token)`` (timeout,
@@ -219,6 +233,7 @@ class ToastHost(QObject):
         self._current: int | None = None
         self._callback: Callable[[], object] | None = None
         self._waiting: list[tuple[int, str, str, int]] = []  # (token, text, kind, duration)
+        self._words: tuple[int, str, str, int] | None = None  # the current one, when it is of kind WORDS
         self._anim: QPropertyAnimation | None = None
         self._undo_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Undo), parent_window)
         self._undo_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -242,15 +257,21 @@ class ToastHost(QObject):
         *,
         wait: bool = False,
     ) -> int:
-        """Show a toast and return its token. ``kind``: info | success | warning | error."""
+        """Show a toast and return its token. ``kind``: info | success | warning | error | words."""
         self._token += 1
         token = self._token
-        if wait and self._current is not None and (self._callback is not None or self._waiting):
+        duration_ms = max(int(duration_ms), len(text) * _MS_PER_CHAR)
+        if wait and self._current is not None:
             self._waiting.append((token, text, kind, duration_ms))
-            while len(self._waiting) > _MAX_WAITING:
-                self.expired.emit(self._waiting.pop(0)[0])
+            plain = [item for item in self._waiting if item[2] != WORDS]
+            for item in plain[:-_MAX_WAITING]:
+                self._waiting.remove(item)
+                self.expired.emit(item[0])
             return token
-        if self._current is not None:
+        if self._words is not None:
+            self._waiting.insert(0, self._words)
+            self._end(expired=False, animate=False)
+        elif self._current is not None:
             self._end(expired=True, animate=False)
         self._present(token, text, kind, action_text, on_action, duration_ms)
         return token
@@ -265,6 +286,7 @@ class ToastHost(QObject):
         duration_ms: int,
     ) -> None:
         self._current = token
+        self._words = (token, text, kind, duration_ms) if kind == WORDS else None
         self._callback = on_action
         undo = bool(action_text == UNDO_TEXT and on_action is not None)
         w = self._widget
@@ -353,7 +375,7 @@ class ToastHost(QObject):
             x = max(8 - _MARGIN, min(x, win_w - w.width() + _MARGIN - 8))
         else:
             x = (win_w - w.width()) // 2
-        y = self._window.height() - _BOTTOM - _HEIGHT - _MARGIN
+        y = self._window.height() - _BOTTOM + _MARGIN - w.height()
         return QPoint(x, y)
 
     def _place(self, offset: int = 0) -> None:
@@ -384,6 +406,7 @@ class ToastHost(QObject):
         if token is None:
             return
         self._current = None
+        self._words = None
         self._callback = None
         self._held = False
         self._undo_shortcut.setEnabled(False)

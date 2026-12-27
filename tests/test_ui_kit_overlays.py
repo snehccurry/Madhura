@@ -8,7 +8,7 @@ from collections.abc import Iterator
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PySide6.QtCore import QRect, QSize, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QMargins, QRect, QSize, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QLineEdit, QVBoxLayout, QWidget  # noqa: E402
@@ -29,6 +29,7 @@ from madhura.ui.widgets import (  # noqa: E402
 )
 from madhura.ui.widgets import popup as popup_mod  # noqa: E402
 from madhura.ui.widgets.sheet import sheet_width_of  # noqa: E402
+from madhura.ui.widgets.toast import WORDS  # noqa: E402
 
 _KEEP: list[QWidget] = []
 
@@ -805,8 +806,44 @@ def test_news_waits_for_the_users_undo(qtbot) -> None:  # type: ignore[no-untype
     assert not host.is_showing() and sorted(expired)[-2:] == [news[4], host.show("x") - 1]
 
 
-def test_news_replaces_a_plain_toast(qtbot) -> None:  # type: ignore[no-untyped-def]
+def test_news_waits_for_a_plain_toast_too(qtbot) -> None:  # type: ignore[no-untyped-def]
     host = ToastHost(_window(qtbot))
+    host.show("Too short to save")
+    host.show("Claude finished “Write”", wait=True)
+    assert host.text() == "Too short to save"
+    host.dismiss()
+    assert host.text() == "Claude finished “Write”"
+
+
+def test_the_users_words_are_never_dropped_from_the_news(qtbot) -> None:  # type: ignore[no-untyped-def]
+    host = ToastHost(_window(qtbot))
+    expired: list[int] = []
+    host.expired.connect(expired.append)
+    quoted = [host.show(f"Claude saved “{i}”", WORDS, wait=True) for i in range(5)]
+    plain = [host.show(f"Claude did {i}", wait=True) for i in range(5)]
+    assert expired == plain[:2]
+    host.show("Task deleted", "info", "Undo", lambda: None)  # the user's own step, before “0” was read
+    assert host.text() == "Task deleted" and expired == plain[:2]
+    seen = []
+    while host.is_showing():
+        host.dismiss()
+        seen.append(host.text())
+    assert seen == [*(f"Claude saved “{i}”" for i in range(5)), "Claude did 2", "Claude did 3", "Claude did 4", ""]
+    assert sorted(expired) == [*quoted, *plain, plain[-1] + 1]  # each one ends exactly once
+
+
+def test_a_long_toast_wraps_and_stays_long_enough_to_read(qtbot) -> None:  # type: ignore[no-untyped-def]
+    win = _window(qtbot)
+    host = ToastHost(win)
     host.show("Saved")
-    host.show("Claude added a goal", wait=True)
-    assert host.text() == "Claude added a goal"
+    w = host.widget()
+    one_line, bottom = w.height(), w.geometry().bottom()
+    text = "Claude saved your words: “" + "They'll find another freelancer, I miss the rent again. 🏠 " * 2 + "And then?”"
+    host.show(text)
+    QApplication.processEvents()
+    assert host.text() == text and not w.label.toolTip()  # nothing cut off
+    assert w.label.height() >= w.label.heightForWidth(w.label.width()) and w.height() > one_line
+    assert w.geometry().bottom() == bottom and win.rect().contains(w.geometry().marginsRemoved(QMargins(14, 14, 14, 14)))
+    assert host._timer.remainingTime() > 5000  # noqa: SLF001
+    host.show("Saved")
+    assert w.height() == one_line and host._timer.remainingTime() <= 4000  # noqa: SLF001
