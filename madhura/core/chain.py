@@ -26,6 +26,7 @@ __all__ = [
     "due_at",
     "next_goal",
     "order",
+    "place_above",
     "planned_minutes",
     "slot",
 ]
@@ -89,6 +90,14 @@ def order(goals: Iterable[PlannedTask], day_start_hour: int = DEFAULT_DAY_START)
     for goal in goals:
         chain.insert(slot(chain, goal.at, None, day_start_hour), goal)
     return chain
+
+
+def place_above(ids: Sequence[int], before_id: int | None, index: int) -> int:
+    """Where a new goal goes that was asked for right above *before_id* (None = at the end) of a day
+    that now holds *ids*. *index* was its place then: it counts when that goal has left the day."""
+    if before_id is None:
+        return len(ids)
+    return ids.index(before_id) if before_id in ids else min(index, len(ids))
 
 
 def clashes(goals: Iterable[PlannedTask], day_start_hour: int = DEFAULT_DAY_START) -> dict[int, PlannedTask]:

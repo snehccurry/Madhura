@@ -652,6 +652,98 @@ def _save(ctx: AppContext) -> None:
     assert win_of(ctx).sheet_host.current() is None
 
 
+def test_the_form_keeps_what_was_saved_meanwhile(ctx: AppContext) -> None:
+    gid = _add(ctx, "Send teh invoice")
+    page, ai = _page(ctx), _ai(ctx)
+    sheet = _open_form(page, gid)
+    ai("change_goal", id=gid, date="tomorrow", time="15:00", minutes=50, person="Riya", project="Work")
+    words = "They'll find another freelancer"
+    ai("set_what_if_i_dont", **{"for": "goal", "id": gid, "words": words, "said_by_the_user": True})
+    sheet.title_field.set_text("Send the invoice")
+    _save(ctx)
+    goal = ctx.repo.get_task(gid)
+    assert goal is not None
+    assert (goal.title, goal.plan_date, goal.at, goal.minutes) == ("Send the invoice", TOMORROW, "15:00", 50)
+    assert (goal.person, goal.project, goal.fear) == ("Riya", "Work", words)
+    # what is changed in the form counts, and only that
+    sheet = _open_form(page, gid)
+    ai("change_goal", id=gid, minutes=30, person="Leo")
+    sheet.set_day(TODAY)
+    sheet.person_field.set_text("")
+    sheet.fear_field.set_text("I pay the rent late")
+    _save(ctx)
+    goal = ctx.repo.get_task(gid)
+    assert goal is not None
+    assert (goal.plan_date, goal.person, goal.minutes, goal.fear) == (TODAY, None, 30, "I pay the rent late")
+
+
+def test_a_goal_deleted_while_its_form_is_open_is_not_lost(ctx: AppContext) -> None:
+    _add(ctx, "First")
+    gid = _add(ctx, "Report", person="Riya", fear="The client leaves")
+    page, ai = _page(ctx), _ai(ctx)
+    sheet = _open_form(page, gid)
+    ai("delete_goal", id=gid)
+    ai("add_goals", goals=[{"title": "Something else"}])
+    sheet.title_field.set_text("Quarterly report")
+    _save(ctx)
+    assert sorted(_titles(ctx)) == ["First", "Quarterly report", "Something else"]
+    goal = next(g for g in page.goals_of(TODAY) if g.title == "Quarterly report")
+    assert (goal.person, goal.fear) == ("Riya", "The client leaves") and page.chain.current() == ("goal", goal.id)
+
+
+def test_new_words_reach_the_running_session(ctx: AppContext) -> None:
+    gid, other = _add(ctx, "Report", fear="Old words"), _add(ctx, "Walk")
+    page = _page(ctx)
+    ctx.engine.start("Report", 60, planned_task_id=gid)
+    view = win_of(ctx).pages["focus"].active_view  # type: ignore[attr-defined]
+    for words in ("The client leaves", None):
+        win_of(ctx).show_page("plan")
+        _open_form(page, gid).fear_field.set_text(words or "")
+        _save(ctx)
+        assert ctx.repo.get_task(gid).fear == ctx.engine.fear == words  # type: ignore[union-attr]
+        win_of(ctx).show_page("focus")
+        pump(3)
+        assert (words or "") in view.fear_label.text() and view.fear_label.isVisible() is bool(words)
+    win_of(ctx).show_page("plan")
+    _open_form(page, other).fear_field.set_text("My back hurts")
+    _save(ctx)
+    assert ctx.engine.fear is None and ctx.repo.get_session(ctx.engine.session_id).fear is None  # type: ignore[union-attr, arg-type]
+
+
+@pytest.mark.parametrize("minutes", [1, 2, 12, 23, 25, 33, 238, 240, 480])
+def test_the_form_keeps_an_odd_length(ctx: AppContext, minutes: int) -> None:
+    gid = _add(ctx, "Call Sam", minutes=minutes)
+    page = _page(ctx)
+    sheet = _open_form(page, gid)
+    assert sheet.minutes.text() == f"{minutes} min"
+    _save(ctx)
+    assert ctx.repo.get_task(gid).minutes == minutes  # type: ignore[union-attr]
+
+
+def test_details_keep_an_odd_length(ctx: AppContext) -> None:
+    page = _page(ctx)
+    page.open_line(TODAY)
+    QTest.keyClicks(page.line.field.line_edit, "Call Sam 15:00 12m")
+    page.line.details_button.click()
+    sheet = _editor(ctx)
+    assert sheet.minutes.int_value() == 12
+    _save(ctx)
+    assert [(g.title, g.minutes) for g in ctx.repo.tasks_for_date(TODAY)] == [("Call Sam", 12)]
+
+
+@pytest.mark.parametrize(
+    ("minutes", "steps", "expected"),
+    [(12, "+", 15), (12, "-", 10), (12, "+-", 10), (23, "++", 30), (2, "-", 2), (2, "+-", 5), (238, "+", 240), (482, "-", 480), (25, "+", 30)],
+)
+def test_stepping_from_an_odd_length_gets_to_full_ones(ctx: AppContext, minutes: int, steps: str, expected: int) -> None:
+    gid = _add(ctx, "Call Sam", minutes=minutes)
+    sheet = _open_form(_page(ctx), gid)
+    for step in steps:
+        key(sheet.minutes, Qt.Key.Key_Up if step == "+" else Qt.Key.Key_Down)
+    _save(ctx)
+    assert ctx.repo.get_task(gid).minutes == expected  # type: ignore[union-attr]
+
+
 def test_a_new_time_moves_only_that_goal(ctx: AppContext) -> None:
     _add(ctx, "U1")
     ten = _add(ctx, "T10", at="10:00")
@@ -665,6 +757,32 @@ def test_a_new_time_moves_only_that_goal(ctx: AppContext) -> None:
     sheet.title_field.set_text("T10 again")
     _save(ctx)
     assert _titles(ctx) == ["U1", "U2", "T12", "T10 again"]
+
+
+def test_the_form_follows_the_day(ctx: AppContext, fake_clock: FakeClock) -> None:
+    fake_clock.set(datetime(2026, 10, 15, 3, 55))  # still the 14th
+    page = _page(ctx)
+    old = _add(ctx, "Old one")
+    _add(ctx, "Already there", TOMORROW)
+    ctx.events.data_changed.emit("tasks")
+    sheet = page.new_goal()
+    assert sheet is not None and sheet.day_button.text() == "Today, Wed 14 Oct"
+    sheet.title_field.set_text("Pack for the trip")
+    fake_clock.set(datetime(2026, 10, 15, 4, 5))
+    ctx.day_watcher.check()
+    assert sheet.day_button.text() == "Today, Thu 15 Oct"
+    _save(ctx)
+    assert _titles(ctx, TOMORROW) == ["Already there", "Pack for the trip"]
+    # a goal that is there keeps its day: the words on the button change
+    fake_clock.set(datetime(2026, 10, 16, 3, 55))
+    gid = ctx.repo.tasks_for_date(TOMORROW)[0].id
+    sheet = _open_form(page, gid)
+    assert sheet.day_button.text() == "Today, Thu 15 Oct"
+    fake_clock.set(datetime(2026, 10, 16, 4, 5))
+    ctx.day_watcher.check()
+    assert sheet.day_button.text() == "Yesterday, Thu 15 Oct"
+    _save(ctx)
+    assert ctx.repo.get_task(gid).plan_date == TOMORROW and ctx.repo.get_task(old) is not None  # type: ignore[union-attr]
 
 
 def test_ctrl_n_makes_a_goal_on_the_selected_day(ctx: AppContext) -> None:
