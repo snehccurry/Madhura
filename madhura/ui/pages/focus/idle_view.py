@@ -1093,8 +1093,8 @@ class UpNextCard(Card):
     """Today's planned tasks ("Up next"): rows, a permanent add row and keyboard control.
 
     Deleting writes at once, like on the Plan page, so the task is gone for every page, reminder and
-    AI app; "Undo" in the toast puts it back in its old place. Starting a row calls ``engine.start(title, minutes, project,
-    planned_task_id=id)``.
+    AI app; "Undo" in the toast puts it back in its old place. Starting a row calls
+    ``engine.start(title, minutes, project, planned_task_id=id)``.
     """
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None, *, undo: UndoQueue | None = None) -> None:
