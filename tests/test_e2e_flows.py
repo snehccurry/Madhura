@@ -9,6 +9,7 @@ critical message happened — including during shutdown.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import warnings
@@ -1024,6 +1025,219 @@ def test_several_sleeps_are_added_up_in_the_banner(journey: Journey) -> None:
     j.clock.advance(1800)
     ctx.engine.poll()
     assert "The 30m your computer" in banner.text()  # only what the user hasn't read yet
+    j.assert_clean()
+
+
+def _evening(j: Journey, minutes: float, *, hour: float = 18, plan: int = 60, goal: bool = False, **settings: Any) -> int:
+    """A block that starts at *hour*:00 and is worked on for *minutes*. Returns the id of its row."""
+    j.write_settings(onboarded=True, reduce_motion=True, after_start="stay", checkin_enabled=False, **settings)
+    ctx = j.boot()
+    j.clock.advance((hour - 10) * 3600)
+    if goal:
+        task = ctx.repo.add_task("Write", plan)
+        ctx.events.data_changed.emit("tasks")
+        j.process()
+        row = j.idle.up_next.row_for(task)
+        j.qtbot.mouseMove(row, row.rect().center())
+        j.wait_until(lambda: row.start_button.isVisible(), 1000)
+        j.click(row.start_button)
+    else:
+        _lock_in(j, "Write", plan)
+    evening = ctx.engine.session_id
+    j.advance(minutes * 60, 30)
+    return evening
+
+
+def _sleep_until(j: Journey, hour: int, minute: int = 0) -> None:
+    """The lid stays closed until the next *hour*:*minute*."""
+    now = j.clock.now()
+    wake = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    j.clock.advance(((wake if wake > now else wake + timedelta(days=1)) - now).total_seconds())
+    j.ctx.engine.poll()
+    j.process()
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_finish_right_after_a_night_is_the_end_of_one_session(journey: Journey, restarted: bool) -> None:
+    j = journey
+    evening = _evening(j, 50, goal=True)
+    _sleep_until(j, 9)
+    if restarted:
+        j.restart(after_seconds=5)
+    ctx = j.ctx
+    j.advance(20, 5)
+    assert str(ctx.engine.state) == "focus" and not j.sheet()
+    j.click(j.active.finish_button)
+    _settle_session(j)
+    assert not j.toasts()  # not "Too short to save"
+    sheet = j.sheet()
+    assert sheet.title_text() == "Session ended"
+    assert sheet.summary_label.text() == "50 of 60 min · 18:00–09:00"
+    assert sheet.mark_done is not None and sheet.breaks_offered() and sheet.main_button.isVisible()
+    assert _focused_minutes(ctx, 1) == [50] and _focused_minutes(ctx) == []
+    row = ctx.repo.get_session(evening)
+    assert str(row.outcome) == "ended_early" and row.focused_seconds == 50 * 60 + 20 and row.planned_seconds == 3600
+    assert ctx.repo.active_sessions() == [] and ctx.repo.recent_sessions(5) == [row]
+    j.click(sheet.done_button)
+    j.assert_clean()
+
+
+@pytest.mark.parametrize(
+    ("minutes", "said", "yesterday", "today"),
+    [
+        (59.5, "60 of 60 min · 18:00–09:00", [60], []),
+        (50, "60 of 60 min, 10 of them today · 18:00–09:10", [50], [10]),
+    ],
+)
+def test_the_summary_after_a_night_is_about_the_whole_session(
+    journey: Journey, minutes: float, said: str, yesterday: list[int], today: list[int]
+) -> None:
+    j = journey
+    _evening(j, minutes)
+    _sleep_until(j, 9)
+    assert j.active.ring.caption() == "of 60 min"
+    j.advance((60 - minutes) * 60 + 1, 5)
+    ctx = j.ctx
+    assert str(ctx.engine.state) == "idle" and j.sheet().title_text() == "Session complete"
+    assert j.sheet().summary_label.text() == said
+    assert _focused_minutes(ctx, 1) == yesterday and _focused_minutes(ctx) == today
+    # Quit without closing it: it comes back, still about the whole session.
+    j.window.quit_app()
+    j.restart()
+    assert j.sheet().summary_label.text() == said
+    j.assert_clean()
+
+
+def test_a_short_pause_as_the_day_starts_is_not_seen_in_the_summary(journey: Journey) -> None:
+    j = journey
+    _evening(j, 35, hour=27.5)  # 03:30 to 04:05; the day starts at 04:00
+    j.focus_page.setFocus()
+    j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+    j.advance(5, 1)
+    j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+    assert j.active.ring.caption() == "of 60 min"
+    j.advance(25 * 60 + 1, 30)
+    assert j.sheet().summary_label.text() == "60 of 60 min, 25 of them today · 03:30–04:30"
+    j.assert_clean()
+
+
+@pytest.mark.parametrize("minutes_today", [0, 5])
+@pytest.mark.parametrize("open_over_night", [False, True])
+def test_abandon_after_a_night_discards_all_of_it(journey: Journey, open_over_night: bool, minutes_today: int) -> None:
+    j = journey
+    evening = _evening(j, 10)
+    ctx = j.ctx
+    reading = ctx.repo.add_habit("Read", focus_minutes=10)
+    if open_over_night:
+        j.active.confirm_abandon()
+    _sleep_until(j, 9)
+    morning = ctx.engine.session_id
+    yesterday = ctx.today() - timedelta(days=1)
+    assert morning != evening and [lg.habit_id for lg in ctx.repo.habit_logs_for_date(yesterday)] == [reading]
+    j.advance(minutes_today * 60, 30)
+    if minutes_today and not open_over_night:
+        ctx = j.restart(after_seconds=5)
+    if not open_over_night:
+        j.active.confirm_abandon()
+    assert "won't count" in j.sheet().text_label.text()
+    j.click(j.sheet().ok_button)
+    _settle_session(j)
+    assert str(ctx.engine.state) == "idle" and j.toasts() == ["Session discarded"]
+    assert _focused_minutes(ctx, 1) == [] and _focused_minutes(ctx) == []
+    assert ctx.repo.habit_logs_for_date(yesterday) == []  # those ten minutes don't count any more
+    assert {str(s.outcome) for s in ctx.repo.recent_sessions(5)} == {"abandoned"}
+    assert ctx.repo.active_sessions() == []
+    j.assert_clean()
+
+
+def test_a_habit_ticked_by_hand_stays_when_the_session_is_abandoned(journey: Journey) -> None:
+    j = journey
+    _evening(j, 10)
+    ctx = j.ctx
+    reading = ctx.repo.add_habit("Read", focus_minutes=10)
+    paper = ctx.repo.add_habit("Paper", focus_minutes=10)
+    ctx.habit_reminders.mark(paper, "done")
+    _sleep_until(j, 9)
+    yesterday = ctx.today() - timedelta(days=1)
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(yesterday)} == {reading, paper}
+    j.advance(10 * 60, 30)
+    _sleep_until(j, 8)  # a second night
+    assert {lg.habit_id for lg in ctx.repo.habit_logs_for_date(ctx.today() - timedelta(days=1))} == {reading, paper}
+    j.advance(120, 30)
+    j.active.confirm_abandon()
+    j.click(j.sheet().ok_button)
+    assert [lg.habit_id for lg in ctx.repo.habit_logs_for_date(yesterday)] == [paper]
+    assert ctx.repo.habit_logs_for_date(ctx.today() - timedelta(days=1)) == []
+    # The next session's end has nothing to do with it.
+    ctx.repo.set_habit_status(reading, yesterday, "done")
+    ctx.engine.start("Else", 25)
+    ctx.engine.abandon()
+    assert len(ctx.repo.habit_logs_for_date(yesterday)) == 2
+    j.assert_clean()
+
+
+def test_the_banner_adds_up_sleeps_on_both_sides_of_the_new_day(journey: Journey) -> None:
+    j = journey
+    _evening(j, 10, hour=23)
+    _sleep_until(j, 3, 10)
+    banner = j.focus_page.away_banner
+    assert "The 4h your computer" in banner.text()
+    j.advance(120, 30)
+    _sleep_until(j, 8, 12)
+    assert "The 9h your computer" in banner.text() and j.focus_page.away_banner_visible()
+    j.focus_page.setFocus()
+    j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+    j.qtbot.keyClick(j.focus_page, Qt.Key.Key_Space)
+    assert not j.focus_page.away_banner_visible()  # read: the user is back
+    j.assert_clean()
+
+
+def test_words_nobody_has_seen_are_shown_after_the_next_start(journey: Journey) -> None:
+    from madhura import app as appmod
+    from madhura.services.connector import ConnectorService
+
+    j = journey
+    j.write_settings(onboarded=True, reduce_motion=True, connector_enabled=True)
+    ctx = j.boot()
+    goal = ctx.repo.add_task("Write", 60)
+    j.window.hide_main()
+
+    def save(words: str) -> None:
+        arguments = {"for": "goal", "id": goal, "words": words, "said_by_the_user": True}
+        ConnectorService(j.ctx).handle(json.dumps({"tool": "set_what_if_i_dont", "arguments": arguments, "client": "claude-ai"}))
+
+    save("I lose it")
+    save("I lose the client")
+    j.window.quit_app()
+    ctx = j.restart(show=False)  # into the tray: still not seen
+    appmod.flush_data(ctx)  # logging off: Windows asks first, then Madhura quits
+    j.window.quit_app()
+    j.restart(show=False)
+    j.window.show_main(activate=True)
+    j.wait_active()
+    host = j.window.toasts
+    assert host.text() == "Claude saved your words: “I lose it”" and not host.is_held()
+    host.dismiss()
+    assert host.text() == "Claude saved your words: “I lose the client”"
+    host.dismiss()
+    assert not host.is_showing()
+    j.window.quit_app()
+    j.restart()
+    assert not j.toasts()  # each one once
+    j.assert_clean()
+
+
+def test_signing_out_and_in_with_pausing_on_says_why_it_waits(journey: Journey) -> None:
+    from madhura import app as appmod
+
+    j = journey
+    _evening(j, 10, auto_pause=True)
+    appmod.flush_data(j.ctx)  # Windows ends the session
+    ctx = j.restart(after_seconds=40)
+    page = j.focus_page
+    assert str(ctx.engine.state) == "paused" and page.away_banner_visible()
+    assert page.away_banner.text() == "Paused when Madhura closed."
+    assert page.away_banner.action_buttons()[0].text() == "Resume"
     j.assert_clean()
 
 
