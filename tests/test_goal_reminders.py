@@ -223,12 +223,13 @@ def test_start_done_and_later(svc: GoalReminderService, octx: AppContext) -> Non
 
 
 def test_done_alone_says_so(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811
-    gid = _plan(octx, "Call the bank", "10:05")
+    gid = _plan(octx, "Fix <br> and <b> in the header", "10:05")
     _at(octx, 10, 5)
     popup = _open(svc)
     popup.rows()[0].done_button.click()
     assert octx.repo.get_task(gid).done and popup.is_confirming()  # type: ignore[union-attr]
-    assert popup.confirm_box.text.text() == "Call the bank: done"
+    label = popup.confirm_box.text
+    assert label.text() == "Fix <br> and <b> in the header: done" and label.textFormat() == Qt.TextFormat.PlainText
 
 
 def test_closing_puts_it_off_and_that_ends(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811

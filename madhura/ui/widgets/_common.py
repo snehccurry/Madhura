@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import html
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFocusEvent, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtWidgets import QWidget
 
 from madhura.ui import animations, theme
@@ -56,6 +58,14 @@ def fill_rounded(
         painter.setPen(QPen(QColor(border), border_width))
         painter.drawPath(rounded_path(br, max(0.0, radius - half)))
     painter.restore()
+
+
+def plain_tip(text: str) -> str:
+    """*text* for ``setToolTip`` when the user typed some of it. Qt reads a tooltip with a tag in it
+    as HTML: a goal called "Fix the <br> tag" would lose that word."""
+    if not GuiQt.mightBeRichText(text):
+        return text
+    return "<qt>" + "<br>".join(html.escape(line) for line in text.split("\n")) + "</qt>"
 
 
 def elide(text: str, metrics: QFontMetrics, width: int) -> str:

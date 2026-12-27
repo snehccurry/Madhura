@@ -49,7 +49,7 @@ from madhura.core.timefmt import (
 from madhura.services.next_goal import next_goal
 from madhura.ui import fonts, icons, theme
 from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
-from madhura.ui.widgets._common import elide
+from madhura.ui.widgets._common import elide, plain_tip
 from madhura.ui.widgets.banner import InlineBanner
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.card import Card
@@ -804,7 +804,8 @@ class _TaskRow(ListRow):
         self.title.setAccessibleName(task.title)
         when = self.when_text()
         planned = " · ".join(t for t in (when, f"with {task.person}" if task.person else "") if t)
-        self.setToolTip("\n".join(t for t in (task.title, planned, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "") if t))
+        tip = (task.title, planned, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "")
+        self.setToolTip(plain_tip("\n".join(t for t in tip if t)))
         who = elide(task.person or "", self.plan_label.fontMetrics(), _PERSON_MAX_WIDTH)
         self.plan_label.setText(" · ".join(t for t in (when, who) if t))
         for b in (self.start_button, self.more_button):
@@ -1488,7 +1489,7 @@ class _SessionRow(QWidget):
         tip = [session.task, f"{span}" + (f" · {session.project}" if session.project else ""), caption]
         if session.note:
             tip.append(f"Note: {session.note}")
-        self.setToolTip("\n".join(tip))
+        self.setToolTip(plain_tip("\n".join(tip)))
         self.setAccessibleName(f"{start_text} {session.task}, {caption}")
 
     def rail_color(self) -> QColor:
@@ -1596,7 +1597,7 @@ class _CaptureRow(ListRow):
         self.check.setAccessibleName(f"Clear {name}")
         if self.title.full_text() != cap.text:
             self.title.set_text(cap.text)
-        self.setToolTip(cap.text)
+        self.setToolTip(plain_tip(cap.text))
         self.to_next.setAccessibleName(f"Move {name} to Up next")
 
     def _sync_action(self) -> None:

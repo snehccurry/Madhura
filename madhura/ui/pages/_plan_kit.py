@@ -31,7 +31,7 @@ from madhura.core.goal_text import QuickGoal, parse_goal
 from madhura.core.models import PlannedTask
 from madhura.core.timefmt import fmt_duration
 from madhura.ui import fonts, icons, theme
-from madhura.ui.widgets._common import HoverFader, elide, fill_rounded
+from madhura.ui.widgets._common import HoverFader, KeyboardFocusMixin, elide, fill_rounded, plain_tip
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.fear_note import FEAR_LABEL
 from madhura.ui.widgets.inputs import TextField
@@ -397,7 +397,7 @@ class GoalRow(ChainRow):
             tip.append(f"{FEAR_LABEL}: {g.fear}")
         if model.late:
             tip.append(f"{model.when} has passed")
-        self.setToolTip("\n".join(tip))
+        self.setToolTip(plain_tip("\n".join(tip)))
         self._sync_buttons()
         self.update()
 
@@ -852,6 +852,22 @@ class EndRow(ChainRow):
 # =========================================================================== typing a goal
 
 
+class _Tag(KeyboardFocusMixin, Badge):
+    """One thing :class:`AddLine` understood. A click, Space or Enter takes it back."""
+
+    _ring_radius = 10.0
+
+    def set_clickable(self, clickable: bool) -> None:
+        super().set_clickable(clickable)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus if clickable else Qt.FocusPolicy.NoFocus)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class AddLine(ChainRow):
     """A goal being typed into the chain, with what was understood shown before it is saved.
 
@@ -895,8 +911,9 @@ class AddLine(ChainRow):
         row.addWidget(self.hint)
         self.badges: dict[str, Badge] = {}
         for part, icon in (("at", "clock"), ("minutes", None), ("person", "person"), ("project", "folder")):
-            badge = Badge("", "accent", self.preview, icon=icon, clickable=True)
+            badge = _Tag("", "accent", self.preview, icon=icon, clickable=True)
             badge.clicked.connect(lambda name=part: self.ignore(name))
+            badge.installEventFilter(self)
             badge.hide()
             row.addWidget(badge)
             self.badges[part] = badge
@@ -961,18 +978,18 @@ class AddLine(ChainRow):
                 badge.set_text(f"{texts[part]}  ×" if understood else texts[part])
                 badge.set_tone("accent" if understood else "neutral")
                 badge.set_clickable(understood)
-                badge.setToolTip("Not this? Click to keep the words in the name" if understood else "The usual length")
+                badge.setToolTip("Not this? Click, or Tab here and press Space, to keep the words in the name" if understood else "The usual length")
         self.hint.setVisible(not typed or not g.title)
         self.hint.setText(self.HINT if not typed else "Give the goal a name.")
         self.enter_hint.setVisible(typed and bool(g.title))
 
     # ------------------------------------------------------------------ keys + painting
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
-        if obj is self.field.line_edit and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+        if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if event.key() == Qt.Key.Key_Escape:
                 self.closed.emit()
                 return True
-            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if obj is self.field.line_edit and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 g = self.goal()
                 if not self.field.text().strip():
                     self.closed.emit()

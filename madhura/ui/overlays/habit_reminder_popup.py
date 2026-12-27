@@ -200,6 +200,7 @@ class _Confirmation(QWidget):
         self.mark.setFont(fonts.font(16, 700))
         self.text = Label(text, "habit_confirm", self)
         self.text.setFont(fonts.font(14, 600))
+        self.text.setTextFormat(Qt.TextFormat.PlainText)
         self.text.setWordWrap(True)
         lay.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self.text, 1)

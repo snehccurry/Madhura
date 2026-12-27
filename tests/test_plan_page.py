@@ -24,6 +24,7 @@ from madhura.core.goal_text import QuickGoal
 from madhura.services.next_goal import next_goal
 from madhura.ui.pages.goal_editor import GoalEditorSheet
 from madhura.ui.pages.plan_page import DAYS_STEP, PlanPage
+from madhura.ui.widgets.fear_note import FEAR_LABEL
 from madhura.ui.widgets.month_picker import MonthPicker
 
 ALT = Qt.KeyboardModifier.AltModifier
@@ -187,6 +188,26 @@ def test_what_was_understood_can_be_taken_back(ctx: AppContext) -> None:
     assert goal.at is None and goal.title == "Watch 10:30 documentary"
 
 
+def test_what_was_understood_can_be_taken_back_with_the_keyboard(ctx: AppContext) -> None:
+    page = _page(ctx)
+    page.open_line(TODAY)
+    line = page.line
+    QTest.keyClicks(line.field.line_edit, "Watch 10:30 documentary")
+    for _ in range(3):
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+        if QApplication.focusWidget() is line.badges["at"]:
+            break
+    else:
+        raise AssertionError("Tab never reaches the tag")
+    assert line.badges["minutes"].focusPolicy() == Qt.FocusPolicy.NoFocus  # the usual length: nothing to take back
+    assert not line.badges["at"].grab().isNull()
+    QTest.keyClick(line.badges["at"], Qt.Key.Key_Space)
+    goal = line.goal()
+    assert (goal.at, goal.title) == (None, "Watch 10:30 documentary") and line.field.line_edit.hasFocus()
+    QTest.keyClick(line.field.line_edit, Qt.Key.Key_Return)
+    assert _titles(ctx) == ["Watch 10:30 documentary"]
+
+
 def test_insert_in_the_middle(ctx: AppContext) -> None:
     a, b, c = (_add(ctx, t) for t in "ABC")
     page = _page(ctx)
@@ -335,6 +356,22 @@ def test_next_is_the_same_everywhere(ctx: AppContext) -> None:
     states = [page.goal_row(g).model.state for g in (a, b, c)]  # type: ignore[union-attr]
     assert states == ["open", "done", "next"]
     assert page.start_stop() == ("goal", c) and next_goal(ctx).id == c  # type: ignore[union-attr]
+
+
+def test_a_name_with_brackets_reads_as_it_was_typed(ctx: AppContext) -> None:
+    gid = _add(ctx, "Fix <br> and <b> in the header", project="Web & app", fear="They leave <3")
+    page = _page(ctx)
+    row = page.goal_row(gid)
+    assert row is not None
+    doc = QTextDocument()
+    tip = row.toolTip()
+    assert GuiQt.mightBeRichText(tip)
+    doc.setHtml(tip)
+    lines = f"Fix <br> and <b> in the header\nWeb & app\n{FEAR_LABEL}: They leave <3"
+    assert doc.toPlainText() == lines
+    page.toggle_done(gid)  # a plain name stays plain
+    plain = page.goal_row(_add(ctx, "Reply a < b & c")) or page.refresh() or page.goal_row(gid + 1)
+    assert plain is not None and plain.toolTip() == "Reply a < b & c" and not GuiQt.mightBeRichText(plain.toolTip())
 
 
 # =========================================================================== moving

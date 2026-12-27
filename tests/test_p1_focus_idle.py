@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -740,6 +741,20 @@ def test_parking_lot_to_up_next_and_undo(focus: AppContext) -> None:  # noqa: F8
     assert [t.title for t in _up(focus).tasks()] == ["Look into flaky CI"]
     win_of(focus).toasts.trigger_action()
     assert focus.repo.tasks_for_date(TODAY) == [] and [c.id for c in focus.repo.open_captures()] == [cid]
+
+
+def test_a_name_with_brackets_reads_as_it_was_typed(focus: AppContext) -> None:  # noqa: F811
+    focus.repo.add_task("Fix the <br> tag", 25, "Web & app")
+    focus.repo.add_capture("Is <b> still used?")
+    focus.events.data_changed.emit("tasks")
+    focus.events.data_changed.emit("captures")
+    pump()
+    row, thought = _up(focus).list.rows[0], _idle(focus).parking_lot.rows()[0]
+    doc = QTextDocument()
+    doc.setHtml(row.toolTip())
+    assert doc.toPlainText() == "Fix the <br> tag\nWeb & app"
+    doc.setHtml(thought.toolTip())
+    assert doc.toPlainText() == "Is <b> still used?"
 
 
 def test_rows_are_updated_in_place_not_rebuilt(focus: AppContext) -> None:  # noqa: F811
