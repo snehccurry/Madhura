@@ -460,7 +460,7 @@ class WrapUpSheet(SheetContent):
         self._toast(f"Moved {n} task{'s' if n != 1 else ''} to {self._word}", undo)
 
     def drop_task(self, task_id: int) -> None:
-        """[Drop]: delete an unfinished task (undo re-creates it in place)."""
+        """[Drop]: delete an unfinished task (undo puts it back in place)."""
         repo = self._ctx.repo
         task = repo.get_task(task_id)
         if task is None:
@@ -470,17 +470,7 @@ class WrapUpSheet(SheetContent):
         self.refresh()
 
         def undo() -> None:
-            new_id = repo.add_task(
-                task.title,
-                task.minutes,
-                task.project,
-                plan_date=task.plan_date,
-                position=task.position,
-                fear=task.fear,
-                person=task.person,
-                at=task.at,
-            )
-            repo.update_task(new_id, created_at=task.created_at)
+            repo.restore_task(task)
             self._changed("tasks")
             self._refresh_if_open()
 

@@ -428,6 +428,29 @@ def test_a_goal_deleted_in_up_next_is_gone_here_too(ctx: AppContext) -> None:
     assert _shown(page) == ["A", "B", "C"] and ctx.repo.get_task(b) == before
 
 
+def test_deleting_the_goal_in_focus_ties_nothing_else_to_it(ctx: AppContext) -> None:
+    _add(ctx, "A")
+    report = _add(ctx, "Write report")
+    page = _page(ctx)
+    page.chain.setFocus()
+    page.chain.select(("goal", report), keyboard=True)
+    key(page.chain, Qt.Key.Key_S)
+    win_of(ctx).show_page("plan")
+    page.chain.setFocus()
+    page.chain.select(("goal", report), keyboard=True)
+    key(page.chain, Qt.Key.Key_Delete)
+    milk = page.add_goal(TODAY, QuickGoal("Buy milk"))
+    assert milk is not None and milk != report
+    assert page.goal_row(milk).model.state != "now"  # type: ignore[union-attr]
+    advance(ctx, 25 * 60 + 1)
+    pump(3)
+    sheet = win_of(ctx).sheet_host.current()
+    assert sheet is not None and "Buy milk" not in " ".join(w.text() for w in sheet.findChildren(QAbstractButton))
+    sheet.close_sheet()
+    pump(3)
+    assert not any(g.done for g in ctx.repo.tasks_for_date(TODAY))
+
+
 def test_delete_and_undo_put_it_back_in_place(ctx: AppContext) -> None:
     a, b, c = _add(ctx, "A"), _add(ctx, "B", fear="It breaks", person="Leo"), _add(ctx, "C")
     page = _page(ctx)
