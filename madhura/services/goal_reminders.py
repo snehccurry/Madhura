@@ -6,7 +6,7 @@ due before the day changes). The rules are those of the habit reminders
 (:mod:`madhura.services.habit_reminders`):
 
 * **Holding** — during a focus session reminders wait until it ends, is paused or a break starts,
-  also those the panel showed when it began.
+  also those the panel showed when it began. Those come back without another chime.
   A goal **with a person** is shown right away: someone is waiting, like an urgent habit. Quiet mode
   (and busy / away when ``nudge_when_away`` is off) holds every reminder and takes the panel down.
 * **Never touches a running session** — the panel doesn't take the focus, and *Start* is only offered
@@ -73,6 +73,8 @@ class GoalReminderService(QObject):
         #: Goals waiting for a better moment / listed in the panel, in due order.
         self._held: list[int] = []
         self._shown: list[int] = []
+        #: Held goals the panel showed (and chimed for) before a session took it down.
+        self._heard: set[int] = set()
         #: goal id → True when it isn't reminded (noticed too late, or planned after its time).
         self._skip: dict[int, bool] = {}
         #: Goals planned inside the lead time: reminded at the time itself.
@@ -133,6 +135,7 @@ class GoalReminderService(QObject):
         """Forget everything and close the panel (data reset)."""
         self._held.clear()
         self._shown.clear()
+        self._heard.clear()
         self._skip.clear()
         self._exact.clear()
         self._plans.clear()
@@ -275,6 +278,7 @@ class GoalReminderService(QObject):
                 ready.append(goal.id)
         for listed in (self._held, self._shown):
             listed[:] = [gid for gid in listed if gid in ready]
+        self._heard.intersection_update(self._held)
         new = [gid for gid in ready if gid not in self._held and gid not in self._shown]
         self._held += new
         self._deliver(goals, now)
@@ -315,15 +319,19 @@ class GoalReminderService(QObject):
         focus = str(self._ctx.engine.state) == "focus"
         if focus and any(goals[gid].person is None for gid in self._shown):
             # A block began while the panel was open: these wait like the ones that come due in it.
-            self._held = [gid for gid in self._shown if goals[gid].person is None] + self._held
+            waiting = [gid for gid in self._shown if goals[gid].person is None]
+            self._held = waiting + self._held
+            self._heard.update(waiting)
             self._shown = [gid for gid in self._shown if goals[gid].person is not None]
             self.reminders_changed.emit()
         ready = [gid for gid in self._held if gid in goals and (not focus or goals[gid].person)]
+        news = any(gid not in self._heard for gid in ready)
         if ready:
             self._held = [gid for gid in self._held if gid not in ready]
             self._shown += ready
+            self._heard.difference_update(ready)
             self.reminders_changed.emit()
-        self._sync_popup(goals, now, play=bool(ready))
+        self._sync_popup(goals, now, play=news)
 
     def _refresh(self) -> None:
         """Deliver what was held, or bring the panel up to date."""

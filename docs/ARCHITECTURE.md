@@ -450,6 +450,7 @@ goal of today**, with these exceptions:
 - due at the goal's time, or `goal_reminder_lead` minutes before (0, 5, 10 or 15);
 - held during a focus session, except for a goal with a person, because someone is waiting; quiet mode
   holds all of them;
+- when a block takes the panel down, it comes back at the next pause, break or end without a second chime;
 - a reminder never pauses, stops or replaces a session: *Start* is only there while none is running;
 - *10 min later* and closing the panel both put the goal off for 10 minutes, at most three times for one
   planned time;

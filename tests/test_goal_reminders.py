@@ -213,6 +213,33 @@ def test_a_block_takes_the_panel_down_until_it_ends(svc: GoalReminderService, oc
     assert svc.shown_ids() == [plants] and str(octx.engine.state) == "idle"
 
 
+def test_a_goal_chimes_once_however_often_the_block_is_paused(
+    svc: GoalReminderService, octx: AppContext, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    played: list[str] = []
+    monkeypatch.setattr(octx.sound, "play", lambda event: played.append(event) or True)
+    chimes = lambda: played.count("habit")  # noqa: E731
+    _write, plants = _plan(octx, "Write", "10:10"), _plan(octx, "Water the plants", "10:10")
+    _at(octx, 10, 10)
+    _open(svc).rows()[0].start_button.click()
+    for _ in range(3):
+        octx.engine.pause()
+        assert svc.shown_ids() == [plants] and _open(svc).total() == 1 and chimes() == 1
+        octx.engine.resume()
+        assert svc.shown_ids() == []
+    late = _plan(octx, "Lunch", "10:12")
+    _at(octx, 10, 12)
+    assert svc.held_ids() == [plants, late] and chimes() == 1
+    octx.engine.pause()
+    assert svc.shown_ids() == [plants, late] and chimes() == 2  # Lunch is new
+    octx.engine.resume()
+    octx.repo.update_task(plants, at="10:14")  # planned anew: that is another reminder
+    svc.check()
+    _at(octx, 10, 14)
+    octx.engine.pause()
+    assert svc.shown_ids() == [late, plants] and chimes() == 3
+
+
 def test_working_on_the_goal_is_the_answer(svc: GoalReminderService, octx: AppContext) -> None:  # noqa: F811
     gid = _plan(octx, "Write", "10:10", person="Riya")
     octx.engine.start("Write", 25, planned_task_id=gid)
