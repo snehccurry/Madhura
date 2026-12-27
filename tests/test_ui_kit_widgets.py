@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -709,6 +709,31 @@ def test_inline_banner(qtbot) -> None:  # type: ignore[no-untyped-def]
     b.set_tone("accent")
     b.dismiss()
     assert dismissed == [1] and b.isHidden()
+
+
+def test_inline_banner_keeps_the_buttons_that_stay(qtbot) -> None:  # type: ignore[no-untyped-def]
+    hits: list[str] = []
+
+    def actions(*labels: str) -> list[tuple[str, Callable[[], object]]]:
+        return [(label, lambda t=label: hits.append(t)) for label in labels]
+
+    b = InlineBanner("info", "Plan the next one", actions("Start A", "Snooze", "Done"))
+    b.actionTriggered.connect(lambda label: hits.append(f"({label})"))
+    _host(qtbot, b, width=800)
+    start, snooze, _done = b.action_buttons()
+    snooze.setFocus()
+    b.set_actions(actions("Start B, which is longer", "Later"))
+    assert b.action_buttons() == [start, snooze] and QApplication.focusWidget() is snooze
+    for _ in range(3):  # the row, then the banner around it
+        QApplication.processEvents()
+    assert start.width() >= start.sizeHint().width() and start.geometry().right() < snooze.geometry().left()
+    for button in b.action_buttons():
+        button.click()
+    assert hits == ["(Start B, which is longer)", "Start B, which is longer", "(Later)", "Later"]
+    b.set_actions([])
+    assert b.action_buttons() == []
+    b.set_actions(actions("Resume", "Finish"))
+    assert [t.text() for t in b.action_buttons()] == ["Resume", "Finish"] and b.action_buttons()[0].isVisible()
 
 
 def test_empty_state_and_page(qtbot) -> None:  # type: ignore[no-untyped-def]
