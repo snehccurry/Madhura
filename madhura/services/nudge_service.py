@@ -42,6 +42,7 @@ from madhura.core.models import PlannedTask, Session, clean_fear, from_iso, to_d
 from madhura.core.nudges import in_work_hours, work_window
 from madhura.core.timefmt import fmt_preset
 from madhura.services.attention import holds_nudges
+from madhura.services.next_goal import next_goal
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -302,13 +303,9 @@ class NudgeService(QObject):
 
     # ================================================================== primary action
     def first_task(self) -> PlannedTask | None:
-        """First unfinished Up next task of the logical day (by position)."""
-        try:
-            tasks = self._ctx.repo.tasks_for_date(self._ctx.today(), include_done=False)
-        except sqlite3.Error:
-            log.exception("Could not read Up next")
-            return None
-        return tasks[0] if tasks else None
+        """The goal to offer: the one that follows the goal completed last, else the first
+        unfinished one of the logical day (see :func:`~madhura.services.next_goal.next_goal`)."""
+        return next_goal(self._ctx)
 
     def last_session(self) -> Session | None:
         """Most recent counted session (completed / ended early)."""

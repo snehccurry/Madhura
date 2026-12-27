@@ -82,6 +82,7 @@ MODULES: tuple[str, ...] = (
     "madhura.services.checkin_service",
     "madhura.services.engine",
     "madhura.services.goal_reminders",
+    "madhura.services.next_goal",
     "madhura.services.habit_reminders",
     "madhura.services.notifier",
     "madhura.services.nudge_service",

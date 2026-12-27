@@ -425,13 +425,13 @@ class SettingsPage(PageScroll):
             g,
             "nudge_when_away",
             "Keep nudging when I'm away",
-            "Nudges, habit reminders and check-ins keep coming while you're idle, away or full screen. Quiet mode still pauses them.",
+            "Nudges, reminders and check-ins keep coming while you're idle, away or full screen. Quiet mode still pauses them.",
         )
         self._toggle(g, "goal_reminders", "Remind me about planned goals", "When a goal with a time in your plan is due.")
         self._select(
             g,
             "goal_reminder_lead",
-            "Remind me",
+            "How early",
             None,
             [(m, f"{m} min before" if m else "When it's time") for m in GOAL_REMINDER_LEADS],
         )

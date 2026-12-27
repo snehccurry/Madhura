@@ -22,11 +22,11 @@ from madhura.core.timefmt import fmt_duration
 from madhura.ui import fonts, icons, theme
 from madhura.ui.overlays._panel_kit import ClampText
 from madhura.ui.overlays.habit_reminder_popup import HabitReminderPopup, _hbox, _vbox
-from madhura.ui.pages._plan_kit import paint_person
 from madhura.ui.widgets._common import elide
 from madhura.ui.widgets.buttons import Button
 from madhura.ui.widgets.fear_note import FearNote
 from madhura.ui.widgets.labels import Label
+from madhura.ui.widgets.person import paint_person
 
 __all__ = ["GoalItem", "GoalReminderPopup"]
 

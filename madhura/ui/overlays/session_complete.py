@@ -49,7 +49,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from madhura.core.timefmt import fmt_time
+from madhura.core.chain import due_at
+from madhura.core.timefmt import fmt_preset, fmt_time
+from madhura.services.next_goal import next_goal
 from madhura.ui import animations, fonts, theme
 from madhura.ui.pages.focus.active_view import ClampedText
 from madhura.ui.shortcuts_sheet import display_keys
@@ -58,7 +60,7 @@ from madhura.ui.widgets.buttons import Button, IconButton
 from madhura.ui.widgets.checkbox import Checkbox
 from madhura.ui.widgets.chips import ChipGroup
 from madhura.ui.widgets.inputs import TextArea
-from madhura.ui.widgets.labels import Badge, Caption, Micro
+from madhura.ui.widgets.labels import Badge, Caption, ElidedLabel, Micro
 from madhura.ui.widgets.popup import PRIORITIES, FloatingPanel
 from madhura.ui.widgets.sheet import SheetContent
 
@@ -333,14 +335,61 @@ def _set_font(label: QLabel, size: int, weight: int = 400, *, tabular: bool = Fa
 # =========================================================================== the sheet
 
 
+class _NextGoal(QWidget):
+    """"Next · <goal>" with its time and length, and "Start". Hidden while nothing is next.
+
+    The goal follows the one just finished in today's chain (see
+    :func:`~madhura.services.next_goal.next_goal`).
+    """
+
+    def __init__(self, ctx: AppContext, session: Session | None, parent: QWidget | None = None, *, top: int = 0) -> None:
+        super().__init__(parent)
+        self._ctx = ctx
+        self._session = session
+        self.goal: PlannedTask | None = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, top, 0, 0)
+        row.setSpacing(10)
+        row.addWidget(Micro("Next", self), 0, Qt.AlignmentFlag.AlignVCenter)
+        self.title_label = ElidedLabel("", "label", self)
+        self.title_label.setFont(fonts.font(13, 600))
+        row.addWidget(self.title_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.detail_label = _set_font(Caption("", self), 12, 400, tabular=True)
+        row.addWidget(self.detail_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.start_button = Button("Start", "secondary", icon="play", size="sm", parent=self)
+        row.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def refresh(self, offer: bool, *, button: bool = True) -> PlannedTask | None:
+        """Look up what is next (nothing unless *offer*). *button* False leaves starting it to the
+        primary button. Returns the goal."""
+        goal = next_goal(self._ctx, self._session) if offer else None
+        self.goal = goal
+        self.setVisible(goal is not None)
+        self.start_button.setVisible(button)
+        if goal is not None:
+            due = due_at(goal)
+            when = fmt_time(due, self._ctx.use_24h()) if due is not None else ""
+            self.title_label.set_text(goal.title)
+            self.detail_label.setText(" · ".join(t for t in (when, fmt_preset(goal.minutes)) if t))
+            self.start_button.setAccessibleName(f"Start {goal.title}")
+        return goal
+
+    def start(self) -> None:
+        """Start a session on the goal (nothing while one is running)."""
+        goal, engine = self.goal, self._ctx.engine
+        if goal is not None and not engine.is_active:
+            engine.start(goal.title, goal.minutes, goal.project, planned_task_id=goal.id)
+
+
 class SessionCompleteSheet(SheetContent):
     """In-window "Session complete" / "Session ended" sheet (440 px, padding 28).
 
     Shows the drawn check, minutes ("32 of 45 min"), the task, the check-in timeline with the
     score, an optional note and — for Up next sessions — "Mark '<task>' done" (checked for
-    completed, unchecked for ended early). Footer: ghost "Done" (Esc) · secondary "Keep going +15"
-    · primary "Take a 5-min break" (break chips 5/10/15 above) or "Plan next" when breaks are
-    off (Ctrl+Enter). The note and mark-done are saved however the sheet closes.
+    completed, unchecked for ended early) and the goal that is next in today's chain with "Start".
+    Footer: ghost "Done" (Esc) · secondary "Keep going +15" · primary "Take a 5-min break" (break
+    chips 5/10/15 above); when breaks are off, "Start next" or, with nothing planned, "Plan next"
+    (Ctrl+Enter). The note and mark-done are saved however the sheet closes.
 
     A *pending* sheet shown after the moment has passed (the session ended more than
     :data:`PENDING_ACTIONS_SECONDS` ago, the panel's break / plan-next was used, or another
@@ -463,6 +512,10 @@ class SessionCompleteSheet(SheetContent):
         br.addStretch(1)
         body.addWidget(self.break_row)
 
+        # -- the next goal
+        self.next_row = _NextGoal(ctx, session, self, top=18)
+        body.addWidget(self.next_row)
+
         # -- footer
         self.done_button = Button("Done", "ghost", parent=self)
         self.done_button.setToolTip("Done · Esc")
@@ -476,6 +529,7 @@ class SessionCompleteSheet(SheetContent):
         self.done_button.clicked.connect(self.close_sheet)
         self.keep_button.clicked.connect(self.keep_going)
         self.main_button.clicked.connect(self._on_primary)
+        self.next_row.start_button.clicked.connect(self.start_next)
         self.break_chips.selectionChanged.connect(lambda _v: self._sync_actions())
         self._check_timer = _one_shot(self, self.check.play)
         self.finished.connect(self._commit)
@@ -560,8 +614,10 @@ class SessionCompleteSheet(SheetContent):
         self.main_button.setVisible(idle)
         offer_break = idle and self.breaks_offered()
         self.break_row.setVisible(offer_break)
+        upcoming = self.next_row.refresh(idle, button=offer_break)
         if idle:
-            self.main_button.setText(f"Take a {self.selected_break_minutes()}-min break" if offer_break else "Plan next")
+            other = "Start next" if upcoming is not None else "Plan next"
+            self.main_button.setText(f"Take a {self.selected_break_minutes()}-min break" if offer_break else other)
             self.main_button.setToolTip(f"{self.main_button.text()} · {display_keys('Ctrl+Enter')}")
             self.done_button.set_variant("ghost")
             self.set_primary(self.main_button)
@@ -581,8 +637,15 @@ class SessionCompleteSheet(SheetContent):
             return
         if self.breaks_offered():
             self.take_break(self.selected_break_minutes())
+        elif self.next_row.goal is not None:
+            self.start_next()
         else:
             self.plan_next()
+
+    def start_next(self) -> None:
+        """Close (saving the note and mark-done) and start the next goal."""
+        self.close_sheet()
+        self.next_row.start()
 
     def keep_going(self) -> None:
         """Start another 15 minutes on the same task / project / Up next item."""
@@ -674,8 +737,9 @@ class SessionCompleteSheet(SheetContent):
 class CompletionPanel(FloatingPanel):
     """Non-activating "Nice — 60 min on <task>" panel (popup stack priority 0).
 
-    Buttons: primary "Take a 5-min break" (or "Plan next" when breaks are off) and "Keep going
-    +15" side by side (regular size, like the other floating panels), "Done" as the header's ✕.
+    Buttons: primary "Take a 5-min break" (when breaks are off "Start next", or "Plan next" with
+    nothing planned) and "Keep going +15" side by side (regular size, like the other floating
+    panels), "Done" as the header's ✕. Above them the next goal of today's chain with "Start".
     Auto-hides after 120 s (hovering pauses the countdown).
     """
 
@@ -736,11 +800,14 @@ class CompletionPanel(FloatingPanel):
         for b in (self.main_button, self.keep_button):
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             row.addWidget(b, 1)
+        self.next_row = _NextGoal(ctx, session, content)
+        v.addWidget(self.next_row)
         v.addLayout(row)
         self.set_content(content)
 
         self.main_button.clicked.connect(self._on_primary)
         self.keep_button.clicked.connect(self.keep_going)
+        self.next_row.start_button.clicked.connect(self.start_next)
         self.done_button.clicked.connect(lambda: self.dismiss())
         self._auto_hide = QTimer(self)
         self._auto_hide.setSingleShot(True)
@@ -780,7 +847,9 @@ class CompletionPanel(FloatingPanel):
         state = str(self._ctx.engine.state)
         idle = state == "idle"
         minutes = int(self._ctx.settings.get("break_minutes"))
-        self.main_button.setText(f"Take a {minutes}-min break" if self.breaks_offered() else "Plan next")
+        upcoming = self.next_row.refresh(idle, button=self.breaks_offered())
+        other = "Start next" if upcoming is not None else "Plan next"
+        self.main_button.setText(f"Take a {minutes}-min break" if self.breaks_offered() else other)
         self.main_button.setVisible(idle)
         self.keep_button.setVisible(self._session is not None and state in ("idle", "break"))
         self.disable_child_focus()
@@ -835,8 +904,16 @@ class CompletionPanel(FloatingPanel):
             self._mark_acted()
             self.dismiss()
             self._ctx.engine.start_break(int(self._ctx.settings.get("break_minutes")))
+        elif self.next_row.goal is not None:
+            self.start_next()
         else:
             self.plan_next()
+
+    def start_next(self) -> None:
+        """Start the next goal of today's chain."""
+        self._mark_acted()
+        self.dismiss()
+        self.next_row.start()
 
     def keep_going(self) -> None:
         """Start another 15 minutes on the same task (clears the pending sheet)."""

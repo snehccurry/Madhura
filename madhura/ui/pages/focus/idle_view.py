@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from madhura.core.chain import due_at
 from madhura.core.days import next_work_day
 from madhura.core.models import FEAR_MAX, PlannedTask, Session, clean_fear, to_date_str
 from madhura.data.settings import checkin_interval_seconds, interval_label
@@ -47,6 +48,7 @@ from madhura.core.timefmt import (
 )
 from madhura.ui import fonts, icons, theme
 from madhura.ui.pages.focus._idle_helpers import UndoQueue, goal_streak, session_caption, today_sessions
+from madhura.ui.widgets._common import elide
 from madhura.ui.widgets.banner import InlineBanner
 from madhura.ui.widgets.buttons import Button, IconButton, LinkButton
 from madhura.ui.widgets.card import Card
@@ -101,6 +103,8 @@ CUSTOM = "custom"
 DEFAULT_CUSTOM_MINUTES = 35
 CUSTOM_MIN, CUSTOM_MAX, CUSTOM_STEP = 5, 240, 5
 DEFAULT_TASK_MINUTES = 25
+#: Room for a person's name in an Up next row.
+_PERSON_MAX_WIDTH = 84
 BREAK_LABELS = ("Break", "Lunch", "Meeting", "Admin")
 BREAK_MINUTES = (15, 30, 45, 60)
 BREAK_DEFAULT_MINUTES = {"Break": 15, "Lunch": 45, "Meeting": 30, "Admin": 30}
@@ -741,14 +745,16 @@ class _EnterFilter(QObject):
 
 
 class _TaskRow(ListRow):
-    """One Up next row: round checkbox · title · minutes badge · ▶ · ⋯ (▶/⋯ on hover)."""
+    """One Up next row: round checkbox · title · time and person · minutes badge. ▶ and ⋯ take the
+    place of the time and person on hover."""
 
     edit_committed = Signal(int, str)
     edit_finished = Signal()
 
-    def __init__(self, task: PlannedTask, parent: QWidget | None = None) -> None:
+    def __init__(self, task: PlannedTask, parent: QWidget | None = None, *, use_24h: Callable[[], bool] = lambda: True) -> None:
         super().__init__(40, parent, padding=(8, 8))
         self.task = task
+        self._use_24h = use_24h
         self._editor: TextField | None = None
         self._edit_done = False
         self.check = Checkbox(round=True, checked=task.done)
@@ -763,6 +769,9 @@ class _TaskRow(ListRow):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # ▶ / ⋯ appear on hover just left of the minutes badge, so the badges stay in one
         # right-aligned column with the add row's badge.
+        self.plan_label = Label("", "caption", self)
+        self.plan_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.add_trailing(self.plan_label)
         self.add_trailing(self.start_button, hover_only=True)
         self.add_trailing(self.more_button, hover_only=True)
         self.trailing_layout.addSpacing(2)
@@ -782,13 +791,32 @@ class _TaskRow(ListRow):
         if bool(self.title.property("tone")) != bool(task.done):  # re-polish only on change
             self.title.set_tone("muted" if task.done else None)
         self.title.setAccessibleName(task.title)
-        self.setToolTip("\n".join(t for t in (task.title, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "") if t))
+        when = self.when_text()
+        planned = " · ".join(t for t in (when, f"with {task.person}" if task.person else "") if t)
+        self.setToolTip("\n".join(t for t in (task.title, planned, task.project, f"{FEAR_LABEL}: {task.fear}" if task.fear else "") if t))
+        who = elide(task.person or "", self.plan_label.fontMetrics(), _PERSON_MAX_WIDTH)
+        self.plan_label.setText(" · ".join(t for t in (when, who) if t))
+        for b in (self.start_button, self.more_button):
+            # nothing to swap with: keep the room of ▶ ⋯ so the title doesn't move on hover
+            policy = b.sizePolicy()
+            policy.setRetainSizeWhenHidden(not planned)
+            b.setSizePolicy(policy)
+        self._sync_actions()
         if self.minutes_badge.text() != fmt_preset(task.minutes):
             self.minutes_badge.set_text(fmt_preset(task.minutes))
         self.minutes_badge.setAccessibleName(f"{task.minutes} minutes — change length")
         self.start_button.setAccessibleName(f"Start {name}")
         self.start_button.setEnabled(not task.done)
         self.more_button.setAccessibleName(f"More actions for {name}")
+
+    def when_text(self) -> str:
+        """The planned time in the user's clock format ("" without one)."""
+        due = due_at(self.task)
+        return fmt_time(due, self._use_24h()) if due is not None else ""
+
+    def _sync_actions(self) -> None:
+        super()._sync_actions()
+        self.plan_label.setVisible(bool(self.plan_label.text()) and not self._actions_visible())
 
     def set_keyboard_cursor(self, on: bool) -> None:
         """Outline the row as the list's keyboard cursor."""
@@ -977,12 +1005,15 @@ class _TaskList(QWidget):
         self.setAccessibleDescription(self.selection_summary(selected))
 
     def selection_summary(self, index: int) -> str:
-        """"Reply to reviewer, 25 min, 2 of 4" for row *index* ("" when none)."""
+        """"Reply to reviewer, 25 min, 2 of 4" for row *index* ("" when none), with the time and
+        person when the task has them."""
         if not 0 <= index < len(self.rows):
             return ""
         task = self.rows[index].task
+        when = self.rows[index].when_text()
+        plan = (f", at {when}" if when else "") + (f", with {task.person}" if task.person else "")
         done = ", done" if task.done else ""
-        return f"{task.title}, {task.minutes} min{done}, {index + 1} of {len(self.rows)}"
+        return f"{task.title}{plan}, {task.minutes} min{done}, {index + 1} of {len(self.rows)}"
 
     # ------------------------------------------------------------------ focus + keys
 
@@ -1139,7 +1170,7 @@ class UpNextCard(Card):
         self._sync_add_badge()
 
     def _make_row(self, task: PlannedTask) -> _TaskRow:
-        row = _TaskRow(task, self.list)
+        row = _TaskRow(task, self.list, use_24h=self._ctx.use_24h)
         tid = task.id
         row.check.clicked.connect(lambda _c=False, t=tid: self.toggle_done(t))
         row.start_button.clicked.connect(lambda _c=False, t=tid: self.start_task(t))
@@ -1285,7 +1316,9 @@ class UpNextCard(Card):
         return target
 
     def move_task(self, task_id: int, delta: int) -> bool:
-        """Move an unfinished task up (-1) or down (+1) among unfinished tasks."""
+        """Move an unfinished task up (-1) or down (+1) among unfinished tasks. False when it can't
+        go there: tasks with a time stay in time order (:mod:`madhura.core.chain`)."""
+        repo, today = self._ctx.repo, self._ctx.today()
         undone = [t.id for t in self.unfinished()]
         if task_id not in undone:
             return False
@@ -1293,9 +1326,11 @@ class UpNextCard(Card):
         j = i + delta
         if not 0 <= j < len(undone):
             return False
-        undone[i], undone[j] = undone[j], undone[i]
-        done = [t.id for t in self._tasks if t.done]
-        self._ctx.repo.reorder_tasks(undone + done + sorted(self._pending_delete))
+        # next to the task it passes, so finished tasks keep their place in the day's chain
+        day = [t.id for t in repo.tasks_for_date(today) if t.id != task_id]
+        repo.place_task(task_id, today, day.index(undone[j]) + (1 if delta > 0 else 0))
+        if [t.id for t in repo.tasks_for_date(today) if t.id in undone] == undone:
+            return False
         self._changed()
         self.list.select_id(task_id)
         return True
