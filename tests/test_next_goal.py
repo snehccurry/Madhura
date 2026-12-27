@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from test_p1_support import key, page_of, pump, show
 from test_shell_support import advance, shell  # noqa: F401
 
@@ -30,6 +31,20 @@ def _finished(ctx: AppContext, task_id: int | None, outcome: str = "completed", 
 
 
 # =========================================================================== Up next
+
+
+def test_the_row_under_the_pointer_swaps_time_and_person_for_its_buttons(shell: AppContext) -> None:  # noqa: F811
+    """It leaves the pointer on the row: the next test opens its window there (see conftest)."""
+    _add(shell, "Plain")
+    call = _add(shell, "Call", person="Riya", at="15:00")
+    show(shell)
+    shell.events.data_changed.emit("tasks")
+    pump()
+    row = page_of(shell).idle_view.up_next.row_for(call)
+    assert row is not None and row.plan_label.isVisible() and not row.start_button.isVisible()
+    QTest.mouseMove(row, row.rect().center())
+    pump()
+    assert row.start_button.isVisible() and not row.plan_label.isVisible()
 
 
 def test_up_next_shows_time_and_person_quietly(shell: AppContext) -> None:  # noqa: F811
