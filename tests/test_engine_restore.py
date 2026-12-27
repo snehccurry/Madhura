@@ -304,16 +304,125 @@ def test_a_new_day_that_cannot_be_saved_changes_nothing(engine, fresh, repo, fak
     assert repo.get_session(sid).outcome is Outcome.ACTIVE
 
 
-def test_a_few_seconds_of_the_day_before_are_not_kept(engine, fresh, repo, fake_clock) -> None:
+def test_a_few_seconds_of_the_day_before_get_no_row_of_their_own(engine, fresh, repo, fake_clock) -> None:
     sid = crash_during_focus(engine, fake_clock, run_for=30)
+    repo.add_checkin(sid, datetime(2026, 10, 14, 10, 0, 30), "focused")
     fake_clock.advance(20 * 3600)
     restored = fresh()
     restored.restore()
-    assert repo.get_session(sid) is None and [s.id for s in repo.active_sessions()] == [restored.session_id]
+    assert [s.id for s in repo.recent_sessions(5)] == [] and [s.id for s in repo.active_sessions()] == [restored.session_id]
     assert restored.remaining_seconds == 1470 and restored.started_at == datetime(2026, 10, 15, 6, 0, 30)
     again = fresh()  # what was saved is complete: a kill right after loses nothing
     again.restore()
     assert again.session_id == restored.session_id and again.remaining_seconds == 1470
+    run(again, fake_clock, 1471, 30)
+    row = repo.recent_sessions(1)[0]
+    assert (row.focused_seconds, row.planned_seconds) == (1500, 1500) and row.started_at == datetime(2026, 10, 15, 6, 0, 30)
+    assert row.paused_seconds == 0 and repo.checkin_counts(row.id)["focused"] == 1
+
+
+# --------------------------------------------------------------------------- one session over several days
+
+
+def nights(engine: FocusEngine, clock: FakeClock, *minutes: float, plan: int = 60) -> list[int]:
+    """A session worked on for these minutes on one day after the other. Returns the ids of its rows."""
+    rows = [engine.start("Write", plan, "Work", 7, "They leave")]
+    for i, done in enumerate(minutes):
+        if i:
+            clock.advance(86400)
+            engine.poll()
+            rows.append(engine.session_id)
+        run(engine, clock, done * 60, 15)
+    return rows
+
+
+def saved(repo, rows: list[int]) -> list[tuple[str, int, int]]:
+    return [(str(s.outcome), s.focused_seconds, s.planned_seconds) for s in map(repo.get_session, rows)]
+
+
+def test_a_session_over_nights_stays_one_session(engine, fresh, repo, fake_clock) -> None:
+    start = fake_clock.now()
+    rows = nights(engine, fake_clock, 20, 15, 5)
+    assert len(set(rows)) == 3 and engine.session_id == rows[-1]
+    engine.checkpoint()
+    engine.stop_timer()
+    restored = fresh()
+    restored.restore()
+    for e in (engine, restored):
+        assert e.focused_seconds == pytest.approx(2400) and e.planned_seconds == 3600 and e.remaining_seconds == pytest.approx(1200)
+        assert e.row_focused_seconds == pytest.approx(300) and e.started_at == start and e.progress == pytest.approx(2 / 3)
+        assert all(e.owns_row(r) for r in rows) and not e.owns_row(99) and not e.owns_row(None)
+        assert e.rows_of(rows[0]) == rows and e.rows_of(99) == [99]
+    whole = restored.whole_session(rows[-1])
+    assert (whole.started_at, whole.focused_seconds, whole.planned_seconds, whole.ended_at) == (start, 2400, 3600, None)
+    assert saved(repo, rows) == [("ended_early", 1200, 3600), ("ended_early", 900, 2400), ("active", 300, 1500)]
+
+    assert restored.extend(480) == (480 - 60) * 60  # eight hours for all of it, not for each day
+    run(restored, fake_clock, 7 * 3600 + 21 * 60, 60)
+    assert restored.state is EngineState.IDLE and not restored.owns_row(rows[-1])
+    assert saved(repo, rows)[-1] == ("completed", 480 * 60 - 2100, 480 * 60 - 2100)
+    whole = fresh().whole_session(rows[-1])  # also after a restart
+    assert (whole.id, whole.started_at, whole.focused_seconds, whole.planned_seconds) == (rows[-1], start, 28800, 28800)
+    assert whole.ended_at == repo.get_session(rows[-1]).ended_at
+
+
+@pytest.mark.parametrize(("command", "outcome"), [("finish", "ended_early"), ("abandon", "abandoned")])
+def test_less_than_a_minute_today_stays_with_the_day_before(engine, repo, fake_clock, command: str, outcome: str) -> None:
+    rows = nights(engine, fake_clock, 20, 15, 0.5)
+    repo.add_checkin(rows[-1], fake_clock.now(), "drifted", "Phone")
+    thought = repo.add_capture("Call Ana", rows[-1])
+    rec = Recorder(engine)
+    assert getattr(engine, command)() == outcome
+    assert rec.without_ticks() == [("finished", rows[1], outcome, False), ("state", "idle")]
+    assert repo.get_session(rows[2]) is None and saved(repo, rows[:2]) == [(outcome, 1200, 3600), (outcome, 930, 2400)]
+    assert repo.get_session(rows[1]).ended_at == fake_clock.now()  # it has only just ended
+    assert repo.checkin_counts(rows[1])["drifted"] == 1
+    assert [(c.id, c.session_id) for c in repo.open_captures()] == [(thought, rows[1])]
+    assert engine.whole_session(rows[1]).focused_seconds == 2130
+    # The id that is free again is another session, not a part of this one.
+    engine.start("Else", 25)
+    assert engine.session_id == rows[2] and engine.rows_of(rows[2]) == [rows[2]]
+
+
+def test_words_changed_the_next_morning_are_changed_for_the_whole_session(engine, repo, fake_clock) -> None:
+    rows = nights(engine, fake_clock, 20, 0.5)
+    assert engine.fear == "They leave"
+    engine.set_fear("")
+    engine.finish()
+    assert repo.get_session(rows[0]).fear is None and repo.fear_for_title("Write") is None
+
+
+def test_time_taken_off_an_earlier_day_is_to_do_again(engine, fresh, repo, fake_clock) -> None:
+    rows = nights(engine, fake_clock, 20, 15)
+    assert engine.discard_focused(600, rows[0]) == 600
+    assert engine.discard_focused(3600) == pytest.approx(900)  # never more than today's row holds
+    assert engine.focused_seconds == pytest.approx(600) and engine.remaining_seconds == pytest.approx(3000)
+    assert saved(repo, rows) == [("ended_early", 600, 3600), ("active", 0, 3000)]
+    assert repo.get_session(rows[0]).paused_seconds == 600 and repo.get_session(rows[1]).paused_seconds == 900
+    engine.stop_timer()
+    restored = fresh()
+    restored.restore()
+    run(restored, fake_clock, 3001, 60)
+    assert saved(repo, rows) == [("ended_early", 600, 3600), ("completed", 3000, 3000)]
+
+
+def test_a_part_deleted_meanwhile_is_no_part_any_more(engine, repo, fake_clock) -> None:
+    rows = nights(engine, fake_clock, 20, 0.5)
+    repo.delete_session(rows[0])
+    assert engine.finish() == "abandoned" and repo.get_session(rows[1]) is None  # half a minute is all there is
+
+
+def test_a_snapshot_with_unreadable_rows_is_not_trusted(engine, fresh, repo, fake_clock) -> None:
+    rows = nights(engine, fake_clock, 20, 15)
+    engine.checkpoint()
+    engine.stop_timer()
+    for bad in (5, [1], [[1, 2]], [["a", 1, 2]]):
+        repo.kv_set("engine_snapshot", repo.kv_get("engine_snapshot") | {"earlier": bad})
+        assert FocusEngine._valid_snapshot(repo.kv_get("engine_snapshot")) is None  # noqa: SLF001
+    restored = fresh()
+    restored.restore()
+    assert restored.state is EngineState.IDLE
+    assert saved(repo, rows) == [("ended_early", 1200, 3600), ("ended_early", 900, 2400)]  # nothing counted twice
 
 
 def test_a_session_from_a_restored_backup_waits_paused(engine, fresh, repo, fake_clock) -> None:

@@ -84,6 +84,7 @@ def test_start_basics(engine: FocusEngine, repo, fake_clock: FakeClock) -> None:
         "task",
         "project",
         "planned_task_id",
+        "earlier",
         "planned_seconds",
         "focused_before",
         "segment_start",

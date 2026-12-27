@@ -95,6 +95,7 @@ class FocusPage(QWidget):
         self._away_seconds: int | None = None
         #: Seconds of sleep left out of the running session (it carried on), until dismissed.
         self._skipped_seconds: int | None = None
+        self._skipped_row: int | None = None
         self._focus_after_idle = False
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
@@ -168,7 +169,8 @@ class FocusPage(QWidget):
             self.set_nudge_banner(False)
         if state != "paused":
             self._away_seconds = None
-        self._skipped_seconds = None
+        if state != "focus" or not self._ctx.engine.owns_row(self._skipped_row):
+            self._skipped_seconds = None  # not when the same session just goes on in a new day's row
         index = self._index_for_state()
         previous = self._stack.currentIndex()
         if index != previous:
@@ -255,6 +257,7 @@ class FocusPage(QWidget):
         """The computer slept (or Madhura wasn't running) and the session carried on. Several such
         gaps add up until the user has read about them."""
         self._skipped_seconds = (self._skipped_seconds or 0) + int(seconds)
+        self._skipped_row = self._ctx.engine.session_id
         self._refresh_active_banners()
 
     def _on_away_dismissed(self) -> None:
@@ -272,11 +275,13 @@ class FocusPage(QWidget):
         if self._away_seconds is not None and paused:
             focused = float(engine.focused_seconds)
             finish = f"Finish (save {int(focused // 60)} min)" if focused >= 60 else "Finish"
-            self.away_banner.set_text(
-                "This session was running when the backup was made."
-                if engine.from_backup
-                else f"You were away {fmt_duration(self._away_seconds)}"
-            )
+            if engine.from_backup:
+                text = "This session was running when the backup was made."
+            elif self._away_seconds < 60:  # signed out and in again: nobody was away
+                text = "Paused when Madhura closed."
+            else:
+                text = f"You were away {fmt_duration(self._away_seconds)}"
+            self.away_banner.set_text(text)
             self.away_banner.set_actions([("Resume", self._resume), (finish, self._finish), ("Abandon", self.confirm_abandon)])
             self.away_banner.show()
         elif (self._skipped_seconds or 0) >= 60 and str(engine.state) == "focus":
@@ -319,7 +324,7 @@ class FocusPage(QWidget):
         if not engine.is_active:
             return
         title = "Abandon this session?"
-        text = f"{_quote(engine.task)} won't count toward today."
+        text = f"{_quote(engine.task)} won't count toward your focus time."
         window = self._ctx.window
         if window is None:
             if dialogs.confirm(self, title, text, "Abandon", danger=True):

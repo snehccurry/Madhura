@@ -50,6 +50,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from madhura.core.chain import due_at
+from madhura.core.days import logical_date
 from madhura.core.timefmt import fmt_preset, fmt_time
 from madhura.services.next_goal import next_goal
 from madhura.ui import animations, fonts, theme
@@ -417,12 +418,15 @@ class SessionCompleteSheet(SheetContent):
         self._apply_mark_done = True
         repo = ctx.repo
         self._session: Session | None = None
+        #: Over a night: the focused seconds of the whole session that belong to today.
+        self._today_seconds: int | None = None
         self._task: PlannedTask | None = None
         checkins: list[CheckIn] = []
         try:
-            self._session = repo.get_session(self.session_id)
+            self._session = ctx.engine.whole_session(self.session_id)
             if self._session is not None:
-                checkins = repo.checkins_for_session(self.session_id)
+                checkins = [c for row in ctx.engine.rows_of(self.session_id) for c in repo.checkins_for_session(row)]
+                self._today_seconds = self._part_of_today()
                 if self._session.planned_task_id is not None:
                     self._task = repo.get_task(self._session.planned_task_id)
         except sqlite3.Error:
@@ -543,11 +547,21 @@ class SessionCompleteSheet(SheetContent):
         """"Session complete" / "Session ended"."""
         return self._title_text
 
+    def _part_of_today(self) -> int | None:
+        """What Today counts of a session that began on an earlier day; None when that is all or nothing."""
+        ctx, whole = self._ctx, self._session
+        row = ctx.repo.get_session(self.session_id)
+        if row is None or whole is None or row.started_at == whole.started_at:
+            return None
+        return row.focused_seconds if logical_date(row.started_at, ctx.day_start_hour()) == ctx.today() else None
+
     def _summary_text(self) -> str:
         session = self._session
         if session is None:
             return ""
         text = minutes_summary(session)
+        if self._today_seconds is not None:
+            text += f", {self._today_seconds // 60} of them today"
         use_24h = self._ctx.use_24h()
         if session.started_at is not None:
             if session.ended_at is not None:
@@ -752,9 +766,10 @@ class CompletionPanel(FloatingPanel):
         self._session: Session | None = None
         counts = {"focused": 0, "drifted": 0, "missed": 0}
         try:
-            self._session = ctx.repo.get_session(self.session_id)
+            self._session = ctx.engine.whole_session(self.session_id)
             if self._session is not None:
-                counts = dict(ctx.repo.checkin_counts(self.session_id))
+                rows = ctx.engine.rows_of(self.session_id)
+                counts = _counts_of([c for row in rows for c in ctx.repo.checkins_for_session(row)])
         except sqlite3.Error:
             log.exception("Could not load session %s", session_id)
         session = self._session

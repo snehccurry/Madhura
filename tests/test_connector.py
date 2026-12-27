@@ -47,6 +47,30 @@ def ai(octx: AppContext) -> Caller:  # noqa: F811
     return Caller(octx)
 
 
+# --------------------------------------------------------------------------- a session over a night
+
+
+def test_a_session_over_a_night_is_one_session_for_the_ai_app(ai: Caller) -> None:
+    ctx = ai.ctx
+    goal = ai("add_goals", goals=[{"title": "Write", "minutes": 60}])["added"][0]["id"]
+    ai("set_what_if_i_dont", **{"for": "goal", "id": goal, "words": HAIR, "said_by_the_user": True})
+    ai("start_focus", goal_id=goal)
+    advance(ctx, 50 * 60, 30)
+    ctx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    ctx.engine.poll()
+    advance(ctx, 30, 5)
+    day = ai("get_day")
+    assert day["session"] | {"minutes_left": 0} == {
+        "state": "focusing", "title": "Write", "minutes": 60, "focused_minutes": 50, "minutes_left": 0, "goal_id": goal, "what_if_i_dont": HAIR,
+    }  # fmt: skip
+    assert day["focused_minutes"] == 0 and ai("get_day", date="yesterday")["focused_minutes"] == 50
+    ai("set_what_if_i_dont", **{"for": "session", "words": "", "said_by_the_user": True})
+    assert ai("change_focus", action="finish") == {"finished": "Write", "focused_minutes": 50, "saved": True}
+    assert ai("get_day", date="yesterday")["focused_minutes"] == 50
+    ai("start_focus", title="Write")
+    assert ctx.engine.fear is None  # removed is removed
+
+
 # --------------------------------------------------------------------------- the switch
 
 

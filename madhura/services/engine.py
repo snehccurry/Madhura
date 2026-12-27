@@ -5,6 +5,15 @@ timestamps stored in the database. Every transition (and a 30 s heartbeat) persi
 plus the session row in ONE transaction so a crash, kill or power loss never loses more than 30 s
 and never credits time that wasn't focus.
 
+One session, several rows: a session that goes on over a night is stored as one row per day, so that
+each part counts for its own day. Here it stays ONE session. ``focused_seconds``,
+``planned_seconds``, ``remaining_seconds`` and ``started_at`` are always about all of it, and
+``session_id`` is the row to record against now (:attr:`FocusEngine.row_focused_seconds` is what that
+row holds). :meth:`FocusEngine.owns_row` tells whether a row belongs to the running session,
+:meth:`FocusEngine.rows_of` lists the rows of a session and :meth:`FocusEngine.whole_session` adds
+them up, also after it has ended. A part of less than a minute never gets a row of its own: it stays
+with the part next to it, so nothing is lost or left out of a sum.
+
 Re-entrancy: commands may be called from slots connected to any engine signal (e.g.
 ``start_break()`` inside a ``session_finished`` handler). Each transition bumps a generation
 counter; an outer emission sequence stops as soon as a nested command has taken over, and
@@ -17,20 +26,22 @@ import logging
 import math
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from madhura.core.clock import Clock
 from madhura.core.days import day_bounds, logical_date
-from madhura.core.models import Outcome, ValueEnum, clean_fear
+from madhura.core.models import Outcome, Session, ValueEnum, clean_fear
 
 __all__ = [
     "EngineState",
     "FocusEngine",
     "SNAPSHOT_KEY",
     "SNAPSHOT_VERSION",
+    "ENDED_ROWS_KEY",
     "MAX_SESSION_MINUTES",
     "MAX_BREAK_MINUTES",
     "MIN_SAVED_FOCUS_SECONDS",
@@ -44,6 +55,9 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT_KEY = "engine_snapshot"
 SNAPSHOT_VERSION = 1
+#: kv: ``{"rows": [ids, oldest first], "planned_seconds": n}`` of the last session that ended in more
+#: than one row, for its summary (which can come after a restart).
+ENDED_ROWS_KEY = "ended_session_rows"
 MAX_SESSION_MINUTES = 480
 MAX_BREAK_MINUTES = 240
 MIN_SAVED_FOCUS_SECONDS = 60.0
@@ -63,6 +77,14 @@ class EngineState(ValueEnum):
     FOCUS = "focus"
     PAUSED = "paused"
     BREAK = "break"
+
+
+class _Part(NamedTuple):
+    """A closed row of the running session, from an earlier day, and what it holds (whole seconds)."""
+
+    id: int
+    focused: int
+    paused: int
 
 
 def _num(value: Any) -> bool:
@@ -87,8 +109,8 @@ class FocusEngine(QObject):
     #: Seconds of sleep / not running that were left out of a session that carried on (see
     #: :meth:`_carry_on`); the state is still FOCUS.
     gap_skipped = Signal(int)
-    #: The session goes on in a row of its own on a new day (see :meth:`_split_day`): id of the row
-    #: of the day before, which is closed. For the user nothing has ended.
+    #: The session goes on in a row of its own on a new day (see :meth:`_go_on`): id of the row of
+    #: the day before, which is closed. For the user nothing has ended.
     session_split = Signal(int)
 
     def __init__(self, repo: Any, settings_store: Any, clock: Clock, parent: QObject | None = None) -> None:
@@ -147,6 +169,9 @@ class FocusEngine(QObject):
         self._fear: str | None = None
         self._planned = 0
         self._started_at: datetime | None = None
+        self._row_started: datetime | None = None
+        #: The closed rows of this session. The totals below include them; the row in use holds the rest.
+        self._earlier: tuple[_Part, ...] = ()
         self._focused_before = 0.0
         self._segment_start: float | None = None
         self._paused_before = 0.0
@@ -175,8 +200,51 @@ class FocusEngine(QObject):
 
     @property
     def session_id(self) -> int | None:
-        """Id of the current session row (FOCUS/PAUSED)."""
+        """Id of the row the session is recorded in now (FOCUS/PAUSED); a new day brings a new one."""
         return self._session_id
+
+    def owns_row(self, row_id: int | None) -> bool:
+        """True when *row_id* belongs to the running session: today's row or one of an earlier day."""
+        return self.is_active and row_id is not None and row_id in self._running_rows()
+
+    def _running_rows(self) -> list[int]:
+        rows = [p.id for p in self._earlier]
+        return rows if self._session_id is None else [*rows, self._session_id]
+
+    def _ended_rows(self) -> tuple[list[int], int]:
+        """(rows, planned seconds) of the last session that ended in more than one row."""
+        try:
+            value = self._repo.kv_get(ENDED_ROWS_KEY)
+            return [int(i) for i in value["rows"]], int(value["planned_seconds"])
+        except sqlite3.Error:
+            log.exception("Could not read the rows of the last session")
+        except (KeyError, TypeError, ValueError):  # none yet, or nothing we wrote
+            pass
+        return [], 0
+
+    def rows_of(self, session_id: int) -> list[int]:
+        """Ids of all rows of the session that row *session_id* belongs to, oldest first."""
+        if self.owns_row(session_id):
+            return self._running_rows()
+        ended, _planned = self._ended_rows()
+        return ended if session_id in ended else [session_id]
+
+    def whole_session(self, session_id: int) -> Session | None:
+        """Row *session_id* as the user knows the session: with the start and the end, the planned,
+        focused and paused time of all its rows. None when the row is gone."""
+        row = self._repo.get_session(session_id)
+        rows = self.rows_of(session_id)
+        if row is None or len(rows) < 2:
+            return row
+        parts = [s for s in map(self._repo.get_session, rows) if s is not None]
+        return replace(
+            row,
+            started_at=parts[0].started_at,
+            ended_at=parts[-1].ended_at,
+            planned_seconds=self._planned if self.owns_row(session_id) else self._ended_rows()[1],
+            focused_seconds=sum(s.focused_seconds for s in parts),
+            paused_seconds=sum(s.paused_seconds for s in parts),
+        )
 
     @property
     def task(self) -> str:
@@ -200,8 +268,12 @@ class FocusEngine(QObject):
 
     @property
     def planned_seconds(self) -> int:
-        """Planned length (including extensions)."""
+        """Planned length of the whole session (including extensions)."""
         return self._planned
+
+    @property
+    def _earlier_focused(self) -> int:
+        return sum(p.focused for p in self._earlier)
 
     def _focused_at(self, now: float) -> float:
         focused = self._focused_before
@@ -217,8 +289,13 @@ class FocusEngine(QObject):
 
     @property
     def focused_seconds(self) -> float:
-        """Focused time so far (0..planned)."""
+        """Focused time of the whole session so far (0..planned)."""
         return self._focused_at(self._clock.time()) if self.is_active else 0.0
+
+    @property
+    def row_focused_seconds(self) -> float:
+        """Focused time in the row in use: what counts for its day, without the days before."""
+        return max(0.0, self.focused_seconds - self._earlier_focused)
 
     @property
     def paused_seconds(self) -> float:
@@ -265,7 +342,7 @@ class FocusEngine(QObject):
 
     @property
     def started_at(self) -> datetime | None:
-        """Session start (naive local) while FOCUS/PAUSED."""
+        """Start of the whole session (naive local) while FOCUS/PAUSED."""
         return self._started_at if self.is_active else None
 
     @property
@@ -327,6 +404,7 @@ class FocusEngine(QObject):
             "task": self._task,
             "project": self._project,
             "planned_task_id": self._planned_task_id,
+            "earlier": self._earlier,
             "planned_seconds": self._planned,
             "focused_before": self._focused_before,
             "segment_start": self._segment_start,
@@ -346,13 +424,21 @@ class FocusEngine(QObject):
             self._repo.save_engine_checkpoint(
                 snapshot,
                 self._session_id,
-                focused_seconds=self._focused_at(now),
-                paused_seconds=self._paused_at(now),
-                planned_seconds=self._planned,
+                **self._row_values(self._earlier, self._planned, self._focused_at(now), self._paused_at(now)),
             )
         else:
             self._repo.save_engine_checkpoint(snapshot, None)
         self._last_heartbeat = now
+
+    @staticmethod
+    def _row_values(earlier: tuple[_Part, ...], planned: int, focused: float, paused: float) -> dict[str, float]:
+        """What the last row holds of a session with these totals: all but its *earlier* rows."""
+        before = sum(p.focused for p in earlier)
+        return {
+            "planned_seconds": max(0, planned - before),
+            "focused_seconds": max(0.0, focused - before),
+            "paused_seconds": max(0.0, paused - sum(p.paused for p in earlier)),
+        }
 
     def _persist(self, now: float | None = None, *, clean: bool = False) -> None:
         if now is None:
@@ -464,6 +550,8 @@ class FocusEngine(QObject):
         try:
             with self._repo.transaction():
                 sid = self._repo.create_session(title, proj, planned_task_id, started, planned, fear)
+                if sid in self._ended_rows()[0]:
+                    self._repo.kv_set(ENDED_ROWS_KEY, None)  # that row was deleted; its id came back
                 self._reset_session_fields()
                 self._reset_break_fields()
                 self._session_id = sid
@@ -472,7 +560,7 @@ class FocusEngine(QObject):
                 self._planned_task_id = planned_task_id
                 self._fear = fear
                 self._planned = planned
-                self._started_at = started
+                self._started_at = self._row_started = started
                 self._segment_start = now
                 self._state = EngineState.FOCUS
                 self._write_checkpoint(now)
@@ -510,7 +598,9 @@ class FocusEngine(QObject):
             return False
         fear = clean_fear(text)
         try:
-            self._repo.update_session(self._session_id, fear=fear)
+            with self._repo.transaction():
+                for row in self._running_rows():
+                    self._repo.update_session(row, fear=fear)
         except sqlite3.Error:
             log.exception("Could not save the fear")
             return False
@@ -541,15 +631,8 @@ class FocusEngine(QObject):
         if self._state is not EngineState.PAUSED:
             return
         now = self._clock.time()
-        at = self._pause_start if self._pause_start is not None else now
-        self._pause_start = None
         self._from_backup = False
-        self._segment_start = now
-        self._state = EngineState.FOCUS
-        closed = self._split_day(at, now)
-        if closed is None:
-            self._paused_before += max(0.0, now - at)
-            self._persist(now)
+        closed = self._go_on(self._pause_start if self._pause_start is not None else now, now)
         gen = self._bump()
         self._last_poll = now
         self._arm()
@@ -589,15 +672,28 @@ class FocusEngine(QObject):
             self._emit_tick()
         return add
 
-    def discard_focused(self, seconds: float) -> float:
-        """Remove *seconds* of focused time (clamped ≥ 0); they count as paused. Returns seconds removed."""
+    def discard_focused(self, seconds: float, row_id: int | None = None) -> float:
+        """Remove *seconds* of focused time (clamped ≥ 0) from the row in use, or from the session's
+        earlier row *row_id*. They count as paused, and the session gets them back to do. Returns
+        seconds removed."""
         if not self.is_active:
             return 0.0
         now = self._clock.time()
         current = self._focused_at(now)
-        removed = min(current, max(0.0, float(seconds)))
+        part = next((p for p in self._earlier if p.id == row_id), None)
+        removed = min(part.focused if part is not None else self.row_focused_seconds, max(0.0, float(seconds)))
+        if part is not None:
+            removed = float(round(removed))
         if removed <= 0:
             return 0.0
+        if part is not None:
+            fixed = part._replace(focused=part.focused - int(removed), paused=part.paused + int(removed))
+            try:
+                self._repo.update_session(part.id, focused_seconds=fixed.focused, paused_seconds=fixed.paused)
+            except sqlite3.Error:
+                log.exception("Could not take time off session %s", part.id)
+                return 0.0
+            self._earlier = tuple(fixed if p is part else p for p in self._earlier)
         self._focused_before = current - removed
         if self._state is EngineState.FOCUS:
             self._segment_start = now
@@ -611,6 +707,7 @@ class FocusEngine(QObject):
         """End now: < 60 s focused → abandoned (row deleted); ≤ 1 s left → completed; else ended_early."""
         if not self.is_active:
             return None
+        self._drop_deleted_rows()
         now = self._clock.time()
         focused = self._focused_at(now)
         if focused < MIN_SAVED_FOCUS_SECONDS:
@@ -620,9 +717,10 @@ class FocusEngine(QObject):
         return self._end_session(Outcome.ENDED_EARLY, focused, now)
 
     def abandon(self) -> str | None:
-        """Discard the session: row deleted when < 60 s focused, else stored as 'abandoned'."""
+        """Discard the whole session: deleted when < 60 s focused, else stored as 'abandoned'."""
         if not self.is_active:
             return None
+        self._drop_deleted_rows()
         now = self._clock.time()
         return self._end_session(Outcome.ABANDONED, self._focused_at(now), now)
 
@@ -688,7 +786,8 @@ class FocusEngine(QObject):
         restored: bool = False,
         auto_break: bool = False,
     ) -> str:
-        sid = self._session_id
+        sid = row = self._session_id
+        rows, earlier = self._running_rows(), self._earlier
         planned = self._planned
         paused = self._paused_at(now)
         ended = (ended_at or self._clock.now()).replace(microsecond=0)
@@ -709,21 +808,26 @@ class FocusEngine(QObject):
             self._state = EngineState.IDLE
         try:
             with self._repo.transaction():
-                if sid is not None:
-                    if delete:
-                        self._repo.delete_session(sid)
-                    else:
-                        self._repo.update_session(
-                            sid,
-                            ended_at=ended,
-                            focused_seconds=focused,
-                            paused_seconds=paused,
-                            planned_seconds=planned,
-                            outcome=outcome,
-                        )
+                if delete:
+                    for old in rows:
+                        self._repo.delete_session(old)
+                elif row is not None:
+                    if earlier and focused - sum(p.focused for p in earlier) < MIN_SAVED_FOCUS_SECONDS:
+                        # Less than a minute on the last day: it stays with the part before it.
+                        sid, earlier = earlier[-1].id, earlier[:-1]
+                        self._repo.merge_session(row, sid)
+                    values = self._row_values(earlier, planned, focused, paused)
+                    self._repo.update_session(sid, ended_at=ended, outcome=outcome, **values)
+                    if outcome is Outcome.ABANDONED:
+                        for part in earlier:
+                            self._repo.update_session(part.id, outcome=outcome)
+                    if earlier:
+                        ids = [*(p.id for p in earlier), sid]
+                        self._repo.kv_set(ENDED_ROWS_KEY, {"rows": ids, "planned_seconds": planned})
                 self._write_checkpoint(now)
         except sqlite3.Error:
             log.exception("Could not save the session outcome")
+            sid = row
 
         gen = self._bump()
         self._last_poll = now
@@ -741,7 +845,22 @@ class FocusEngine(QObject):
             self._emit_tick()
         return outcome.value
 
+    def _drop_deleted_rows(self) -> None:
+        """A part of an earlier day that the user deleted meanwhile (in Insights) is not part of the
+        session any more."""
+        try:
+            gone = [p for p in self._earlier if self._repo.get_session(p.id) is None]
+        except sqlite3.Error:
+            log.exception("Could not read the rows of the session")
+            return
+        for part in gone:
+            self._earlier = tuple(p for p in self._earlier if p is not part)
+            self._planned -= part.focused
+            self._focused_before -= part.focused
+            self._paused_before -= part.paused
+
     def _complete_naturally(self, now: float) -> None:
+        self._drop_deleted_rows()
         seg = self._segment_start if self._segment_start is not None else now
         completion = seg + (self._planned - self._focused_before)
         overshoot = max(0.0, now - completion)
@@ -777,13 +896,7 @@ class FocusEngine(QObject):
         seg = self._segment_start if self._segment_start is not None else at
         gap = max(0.0, now - at)
         self._focused_before = min(float(self._planned), self._focused_before + max(0.0, at - seg))
-        self._segment_start = now
-        self._pause_start = None
-        self._state = EngineState.FOCUS
-        closed = self._split_day(at, now)
-        if closed is None:
-            self._paused_before += gap
-            self._persist(now)
+        closed = self._go_on(at, now)
         gen = self._bump()
         self._last_poll = now
         self._arm()
@@ -799,44 +912,61 @@ class FocusEngine(QObject):
         if self._gen == gen:
             self._emit_tick()
 
-    def _split_day(self, at: float, now: float) -> int | None:
-        """Focus starts again at *now* after it stopped at *at*. On a later logical day it goes on in
-        a row of its own, so that today's work counts for today and not for the day it was started:
-        the old row ends at *at* (or goes, under 60 s), the new one gets the time that is left.
-        Returns the id of the old row, None when it is still the same day."""
-        old, started = self._session_id, self._started_at
+    def _go_on(self, at: float, now: float) -> int | None:
+        """Focus starts again at *now* after it stopped at *at*; the time between counts as paused.
+
+        On a later logical day than its row's the session goes on in a row of its own, so that today's
+        work counts for today and not for the day it was started: the old row ends at *at* and the new
+        one gets the time that is left. With less than a minute done, the row itself moves to today.
+        Returns the id of the row that was closed, else None."""
+        self._pause_start = None
+        self._segment_start = now
+        self._state = EngineState.FOCUS
+        gap = max(0.0, now - at)
+        old, started = self._session_id, self._row_started
         today = self._clock.now().replace(microsecond=0)
         hour = int(getattr(self._cfg(), "day_start_hour", 4))
         if old is None or started is None or logical_date(started, hour) >= logical_date(today, hour):
+            self._paused_before += gap
+            self._persist(now)
             return None
-        before = (self._planned, self._focused_before, self._paused_before)
-        planned, focused, paused = before
+        before = (self._earlier, self._focused_before, self._paused_before, self._started_at)
+        values = self._row_values(self._earlier, self._planned, self._focused_before, self._paused_before)
+        part = _Part(old, int(round(values["focused_seconds"])), int(round(values["paused_seconds"])))
+        closed = old if part.focused >= MIN_SAVED_FOCUS_SECONDS else None
         try:
             with self._repo.transaction():
-                self._planned = max(1, math.ceil(planned - focused - _EPS))
-                self._session_id = self._repo.create_session(
-                    self._task, self._project, self._planned_task_id, today, self._planned, self._fear
-                )
-                if focused < MIN_SAVED_FOCUS_SECONDS:
-                    self._repo.delete_session(old)
+                if closed is None:
+                    self._repo.update_session(old, started_at=today)
+                    if not self._earlier:
+                        self._started_at = today
                 else:
                     self._repo.update_session(
                         old,
-                        ended_at=today - timedelta(seconds=max(0.0, now - at)),
-                        focused_seconds=focused,
-                        paused_seconds=paused,
+                        ended_at=today - timedelta(seconds=gap),
+                        focused_seconds=part.focused,
+                        paused_seconds=part.paused,
                         outcome=Outcome.ENDED_EARLY,
                     )
-                self._started_at = today
-                self._focused_before = self._paused_before = 0.0
+                    self._earlier += (part,)
+                    self._focused_before = float(self._earlier_focused)
+                    self._paused_before = float(sum(p.paused for p in self._earlier))
+                    left = self._planned - self._earlier_focused
+                    self._session_id = self._repo.create_session(
+                        self._task, self._project, self._planned_task_id, today, left, self._fear
+                    )
+                self._row_started = today
                 self._write_checkpoint(now)
         except sqlite3.Error:
             log.exception("Could not start a new day for the session")
-            self._session_id, self._started_at = old, started
-            self._planned, self._focused_before, self._paused_before = before
+            self._session_id, self._row_started = old, started
+            self._earlier, self._focused_before, self._paused_before, self._started_at = before
+            self._paused_before += gap
+            self._persist(now)
             return None
-        log.info("A new day: session %s goes on as %s", old, self._session_id)
-        return old
+        if closed is not None:
+            log.info("A new day: session %s goes on as %s", old, self._session_id)
+        return closed
 
     def _shift_anchors(self, delta: float) -> None:
         if self._segment_start is not None:
@@ -934,6 +1064,11 @@ class FocusEngine(QObject):
                 return None
             if snap["planned_seconds"] <= 0:
                 return None
+            earlier = snap.get("earlier", [])
+            if not isinstance(earlier, list) or not all(
+                isinstance(p, list) and len(p) == 3 and all(isinstance(v, int) for v in p) for p in earlier
+            ):
+                return None
             if state is EngineState.FOCUS and snap.get("segment_start") is None:
                 return None
             if state is EngineState.PAUSED and snap.get("pause_start") is None:
@@ -969,7 +1104,9 @@ class FocusEngine(QObject):
         try:
             snap = self._valid_snapshot(self._repo.kv_get(SNAPSHOT_KEY))
             keep_id: int | None = None
+            earlier: tuple[_Part, ...] = ()
             started_at: datetime | None = None
+            row_started: datetime | None = None
             fear: str | None = None
             if snap is not None and snap["state"] in (EngineState.FOCUS.value, EngineState.PAUSED.value):
                 row = self._repo.get_session(snap["session_id"])
@@ -977,7 +1114,10 @@ class FocusEngine(QObject):
                     snap = None
                 else:
                     keep_id = row.id
-                    started_at = row.started_at
+                    row_started = row.started_at
+                    earlier = tuple(_Part(*p) for p in snap.get("earlier", []))
+                    first = self._repo.get_session(earlier[0].id) if earlier else None
+                    started_at = (first or row).started_at
                     fear = clean_fear(row.fear)
             with self._repo.transaction():
                 self._close_orphans(keep_id)
@@ -1025,7 +1165,8 @@ class FocusEngine(QObject):
         self._project = snap.get("project") or None
         self._planned_task_id = snap.get("planned_task_id")
         self._planned = int(snap["planned_seconds"])
-        self._started_at = started_at
+        self._earlier = earlier
+        self._started_at, self._row_started = started_at, row_started
         self._fear = fear
         self._focused_before = float(snap.get("focused_before") or 0.0)
         self._paused_before = float(snap.get("paused_before") or 0.0)
@@ -1045,6 +1186,7 @@ class FocusEngine(QObject):
         focused_at_death = self._focused_before + max(0.0, last_alive - seg)
         self._state = EngineState.FOCUS
         if focused_at_death >= self._planned:
+            self._drop_deleted_rows()
             completion = seg + (self._planned - self._focused_before)
             ended = self._clock.now() - timedelta(seconds=max(0.0, now - completion))
             self._end_session(Outcome.COMPLETED, float(self._planned), now, ended_at=ended, restored=True)

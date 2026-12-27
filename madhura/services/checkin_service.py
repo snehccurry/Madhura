@@ -181,15 +181,16 @@ class CheckInService(QObject):
         self.answered.emit(response)
 
     def counts(self) -> dict:
-        """Current session's ``{"focused", "drifted", "missed"}`` counts."""
+        """Current session's ``{"focused", "drifted", "missed"}`` counts (over a night: of both days)."""
+        total = {"focused": 0, "drifted": 0, "missed": 0}
         sid = self._ctx.engine.session_id
-        if sid is None:
-            return {"focused": 0, "drifted": 0, "missed": 0}
         try:
-            return dict(self._ctx.repo.checkin_counts(sid))
+            for row in self._ctx.engine.rows_of(sid) if sid is not None else ():
+                for response, n in self._ctx.repo.checkin_counts(row).items():
+                    total[response] += n
         except sqlite3.Error:
             log.exception("Could not read check-in counts")
-            return {"focused": 0, "drifted": 0, "missed": 0}
+        return total
 
     def seconds_until_next(self) -> float | None:
         """Focused seconds until the next check-in (None when off / not focusing)."""
