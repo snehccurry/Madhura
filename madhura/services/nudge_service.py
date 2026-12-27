@@ -383,7 +383,7 @@ class NudgeService(QObject):
     def _continue(self, session_id: int) -> None:
         ctx = self._ctx
         try:
-            last = ctx.repo.get_session(session_id)
+            last = ctx.engine.whole_session(session_id)
         except sqlite3.Error:
             last = None
         if last is None:
