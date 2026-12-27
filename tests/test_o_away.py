@@ -378,18 +378,87 @@ def test_sleep_while_away_offers_only_the_time_awake(octx: AppContext, idle: Idl
 
 
 def test_time_away_before_a_night_is_offered_for_that_day(octx: AppContext, idle: Idle) -> None:  # noqa: F811
-    """The session goes on in a row of its own the next morning; the 20 minutes belong to the old one."""
+    """The session goes on in a row of its own the next morning; the 20 minutes belong to the old one,
+    and the timer gets them back like on any other day."""
     sid = octx.engine.start("Write", 60)
     work(octx, idle, 5 * 60)
     advance(octx, 20 * 60, 1)
     octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
     engine = octx.engine
     engine.poll()
-    assert engine.session_id != sid and engine.focused_seconds == 0
+    assert engine.session_id != sid and engine.row_focused_seconds == 0
+    assert engine.remaining_seconds == pytest.approx(35 * 60, abs=4)
     idle.touch()
     octx.away.check()
     assert octx.away.panel.seconds() == pytest.approx(20 * 60, abs=4) and octx.away.panel_session_id == sid
     octx.away.panel.remove()
     assert octx.repo.get_session(sid).focused_seconds == pytest.approx(5 * 60, abs=4)
     advance(octx, 30, 1)
-    assert engine.focused_seconds == pytest.approx(30, abs=1)
+    assert engine.row_focused_seconds == pytest.approx(30, abs=1)
+    assert engine.remaining_seconds == pytest.approx(55 * 60 - 30, abs=4)
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+def test_away_in_the_evening_and_the_next_morning_is_one_question(
+    octx: AppContext, idle: Idle, ran_out: bool  # noqa: F811
+) -> None:
+    """The user leaves, the computer goes to sleep 30 minutes later and wakes by itself in the morning."""
+    engine, offers = octx.engine, []
+    octx.away.away_returned.connect(offers.append)
+    sid = engine.start("Write", 60 if ran_out else 90)
+    work(octx, idle, 10 * 60)
+    advance(octx, 30 * 60, 5)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    today = engine.session_id
+    assert today != sid
+    here = 25 * 60 if ran_out else 485  # when the user is back
+    advance(octx, here, 5)
+    assert str(engine.state) == ("idle" if ran_out else "focus") and octx.away.panel is None
+    idle.touch()
+    octx.away.check()
+    this_morning = 20 * 60 if ran_out else 485
+    assert offers == [pytest.approx(30 * 60 + this_morning, abs=2)]
+    assert octx.away.panel.seconds() == offers[0]
+    octx.away.panel.remove_button.click()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
+    if ran_out:
+        assert octx.repo.get_session(today).focused_seconds == pytest.approx(0, abs=2)
+    else:
+        assert engine.row_focused_seconds == pytest.approx(0, abs=2)
+        assert engine.focused_seconds == pytest.approx(10 * 60, abs=4)
+        assert engine.remaining_seconds == pytest.approx(80 * 60, abs=4)
+    assert "38 min" in octx.away.panel.confirm_label.text() or ran_out
+
+
+def test_back_a_moment_after_a_night_is_still_the_same_stretch(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    engine = octx.engine
+    sid = engine.start("Write", 90)
+    work(octx, idle, 10 * 60)
+    advance(octx, 30 * 60, 5)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    advance(octx, 120, 5)
+    idle.touch()
+    octx.away.check()
+    assert octx.away.panel.seconds() == pytest.approx(32 * 60, abs=2)
+    # The session runs on while the question is open; abandoning it takes the question away.
+    assert engine.owns_row(sid) and octx.away.panel_session_id == sid
+    engine.abandon()
+    assert octx.away.panel is None
+
+
+def test_finish_in_the_first_minute_still_offers_the_time_away_of_the_evening(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    engine = octx.engine
+    sid = engine.start("Write", 41)
+    work(octx, idle, 10 * 60)
+    advance(octx, 30 * 60 + 30, 5)
+    octx.clock.advance(20 * 3600)  # type: ignore[attr-defined]
+    engine.poll()
+    advance(octx, 31, 1)  # the last half minute runs out with nobody there
+    assert str(engine.state) == "idle" and octx.repo.get_session(sid).focused_seconds == 41 * 60
+    idle.touch()
+    octx.away.check()
+    assert octx.away.panel.seconds() == pytest.approx(31 * 60, abs=2)
+    octx.away.panel.remove()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(10 * 60, abs=2)
