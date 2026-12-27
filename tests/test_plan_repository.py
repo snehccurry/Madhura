@@ -103,6 +103,17 @@ def test_restore_twice_gets_a_new_id(repo: Repository) -> None:
     assert back != tid and titles(repo) == ["old", "old"]
 
 
+def test_a_new_time_leaves_the_others_where_they_are(repo: Repository) -> None:
+    repo.add_task("u1", plan_date=DAY)
+    ten = repo.add_task("t10", plan_date=DAY, at="10:00")
+    repo.add_task("u2", plan_date=DAY)
+    repo.add_task("t12", plan_date=DAY, at="12:00")
+    repo.add_task("u3", plan_date=DAY)
+    repo.update_task(ten, at="13:00")
+    repo.place_task(ten, DAY, 1)
+    assert titles(repo) == ["u1", "u2", "t12", "t10", "u3"]
+
+
 def test_tasks_with_a_person(repo: Repository) -> None:
     repo.add_task("then", plan_date=DAY - timedelta(days=3), person="Riya")
     repo.add_task("later", plan_date=NEXT, person="riya", at="15:00")

@@ -680,12 +680,15 @@ class Repository:
     def place_task(self, task_id: int, d: date, index: int | None = None) -> int | None:
         """Link a task into the chain of *d* at *index* (None = the end), moving it there from
         whatever day it was on. A task with a time lands at the nearest place that keeps the day's
-        times in order. Returns the index it got (None when the task is gone)."""
+        times in order; the others keep their order. Returns the index it got (None when the task is
+        gone)."""
         with self.transaction():
             task = self.get_task(task_id)
             if task is None:
                 return None
-            day = [t for t in self.tasks_for_date(d) if t.id != task.id]
+            rows = self._all("SELECT * FROM tasks WHERE plan_date = ? AND id != ? ORDER BY position, id", (to_date_str(d), task.id))
+            # sorted without the task: at its old place a new time would push the others around
+            day = self._in_chain_order([self._task(r) for r in rows])
             got = chain.slot(day, task.at, index, self._day_start())
             day.insert(got, task)
             for position, t in enumerate(day):

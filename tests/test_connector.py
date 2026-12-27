@@ -298,6 +298,17 @@ def test_a_goal_deleted_in_up_next_is_gone_for_the_ai(ai: Caller) -> None:
         host.deleteLater()
 
 
+def test_a_new_time_moves_only_that_goal(ai: Caller) -> None:
+    repo, today = ai.ctx.repo, ai.ctx.today()
+    ids = {t: repo.add_task(t, at=at) for t, at in (("U1", None), ("T10", "10:00"), ("U2", None), ("T12", "12:00"))}
+    ai("change_goal", id=ids["T10"], time="13:00")
+    assert [t.title for t in repo.tasks_for_date(today)] == ["U1", "U2", "T12", "T10"]
+    ai("change_goal", id=ids["T10"], time="")  # without a time it stays where it is
+    assert [t.title for t in repo.tasks_for_date(today)] == ["U1", "U2", "T12", "T10"]
+    ai("change_goal", id=ids["T12"], minutes=50, title="Lunch")
+    assert [t.title for t in repo.tasks_for_date(today)] == ["U1", "U2", "Lunch", "T10"]
+
+
 def test_a_goal_cannot_be_moved_to_a_day_that_is_over(ai: Caller) -> None:
     ctx = ai.ctx
     goal = ctx.repo.add_task("Write")

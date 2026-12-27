@@ -392,8 +392,11 @@ class ConnectorService:
         if moved and self._day(args) < self._ctx.today() and not (task.done if done is None else done):
             raise _Refused("That day is over. Goals go on today or a later day.")
         with repo.transaction():
+            place = [t.id for t in repo.tasks_for_date(task.plan_date)].index(task.id)
             if fields:
                 repo.update_task(task.id, **fields)
+            if "at" in fields and not moved:
+                repo.place_task(task.id, task.plan_date, place)  # only this goal moves for its new time
             if moved:
                 repo.move_tasks_to_date([task.id], self._day(args))
             if done is not None and done != task.done:

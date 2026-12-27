@@ -637,6 +637,36 @@ def test_editor_saves_every_field(ctx: AppContext) -> None:
     assert page.chain.current() == ("goal", gid)
 
 
+def _open_form(page: PlanPage, goal_id: int) -> GoalEditorSheet:
+    """Open a goal's form with Enter on its card."""
+    page.chain.setFocus()
+    page.chain.select(("goal", goal_id), keyboard=True)
+    key(page.chain, Qt.Key.Key_Return)
+    return _editor(page._ctx)  # noqa: SLF001
+
+
+def _save(ctx: AppContext) -> None:
+    """Enter in the name saves the form."""
+    key(_editor(ctx).title_field.line_edit, Qt.Key.Key_Return)
+    pump(4)
+    assert win_of(ctx).sheet_host.current() is None
+
+
+def test_a_new_time_moves_only_that_goal(ctx: AppContext) -> None:
+    _add(ctx, "U1")
+    ten = _add(ctx, "T10", at="10:00")
+    _add(ctx, "U2")
+    _add(ctx, "T12", at="12:00")
+    page = _page(ctx)
+    _open_form(page, ten).time_field.set_time_str("13:00")
+    _save(ctx)
+    assert _titles(ctx) == ["U1", "U2", "T12", "T10"]
+    sheet = _open_form(page, ten)  # nothing moves when the time doesn't ask for it
+    sheet.title_field.set_text("T10 again")
+    _save(ctx)
+    assert _titles(ctx) == ["U1", "U2", "T12", "T10 again"]
+
+
 def test_ctrl_n_makes_a_goal_on_the_selected_day(ctx: AppContext) -> None:
     page = _page(ctx)
     page.go_to(TOMORROW)
