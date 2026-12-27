@@ -82,6 +82,7 @@ def test_restore_after_long_gap_shows_away_banner(qapp, data_dir, fake_clock, mo
     monkeypatch.setattr(session_complete, "present_session_complete", lambda *a: None)
     monkeypatch.setattr(session_complete, "show_pending_complete", lambda *_a: None)
     ctx = make_shell(qapp, data_dir, fake_clock)
+    ctx.settings.update(auto_pause=True)
     ctx.engine.start("Long gone", 45)
     advance(ctx, 600)
     dispose_shell(ctx, qapp)  # shutdown checkpoints the running session
@@ -371,6 +372,7 @@ def test_after_start_mini_skipped_when_paused_or_hidden(tray_focus: AppContext, 
 
 
 def _go_away(ctx: AppContext) -> None:
+    ctx.settings.update(auto_pause=True)
     ctx.engine.start("Prepare slides", 45)
     advance(ctx, 600)
     ctx.clock.advance(2 * 3600)  # laptop asleep
@@ -387,6 +389,28 @@ def test_away_banner_resume(focus: AppContext) -> None:  # noqa: F811
     assert labels == ["Resume", "Finish (save 10 min)", "Abandon"]
     page.away_banner.action_buttons()[0].click()
     assert str(focus.engine.state) == "focus" and not page.away_banner_visible()
+
+
+def test_sleep_carries_on_and_says_so(focus: AppContext) -> None:  # noqa: F811
+    """Default: no pause; a banner says the time asleep isn't counted, and it can be dismissed."""
+    page = page_of(focus)
+    focus.engine.start("Write", 45)
+    advance(focus, 600)
+    focus.clock.advance(2 * 3600)  # type: ignore[attr-defined]
+    focus.engine.poll()
+    assert str(focus.engine.state) == "focus"
+    assert page.away_banner_visible()
+    assert page.away_banner.text() == "Your session carried on. The 2h your computer was off or asleep isn't counted."
+    assert page.away_banner.action_buttons() == []
+    page.away_banner.dismiss()
+    assert not page.away_banner_visible()
+    focus.clock.advance(3600)  # type: ignore[attr-defined]
+    focus.engine.poll()
+    assert page.away_banner_visible()
+    focus.engine.pause()  # the user's own pause: nothing about sleep any more
+    assert not page.away_banner_visible()
+    focus.engine.resume()
+    assert not page.away_banner_visible()
 
 
 def test_away_banner_finish_saves(focus: AppContext, no_summary: list[Any]) -> None:  # noqa: F811

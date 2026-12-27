@@ -87,6 +87,8 @@ class Settings:
     checkin_adaptive: bool = True
     checkin_timeout_seconds: int = 60
     nudge_when_away: bool = True
+    #: Pause a session when the user seems away. Off: Madhura never pauses a session by itself.
+    auto_pause: bool = False
     breaks_enabled: bool = True
     break_minutes: int = 5
     auto_start_break: bool = False
@@ -176,6 +178,7 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "checkin_adaptive": _is_bool,
     "checkin_timeout_seconds": _choice(CHECKIN_TIMEOUTS),
     "nudge_when_away": _is_bool,
+    "auto_pause": _is_bool,
     "breaks_enabled": _is_bool,
     "break_minutes": _int_range(1, 30),
     "auto_start_break": _is_bool,

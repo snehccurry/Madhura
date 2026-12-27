@@ -197,6 +197,7 @@ def test_restore_after_long_gap_pauses(qapp: QApplication, data_dir: Path, fake_
     from madhura.services import engine as engine_mod
 
     ctx = make_shell(qapp, data_dir, fake_clock, services=False)
+    ctx.settings.update(auto_pause=True)
     try:
         ctx.engine.away_detected.connect(away.append)
         appmod.start_services(ctx)
@@ -268,14 +269,16 @@ def test_day_start_hour_change_triggers_check(shell: AppContext) -> None:  # noq
     assert days == [True]
 
 
-def test_away_detected_triggers_day_check(shell: AppContext) -> None:  # noqa: F811
+@pytest.mark.parametrize("auto_pause", [False, True])
+def test_sleep_triggers_day_check(shell: AppContext, auto_pause: bool) -> None:  # noqa: F811
+    shell.settings.update(auto_pause=auto_pause)
     days: list[bool] = []
     shell.events.day_changed.connect(lambda: days.append(True))
     shell.engine.start("Night shift", 60)
     advance(shell, 60)
     shell.clock.advance(20 * 3600)  # type: ignore[attr-defined]  # laptop slept into the next day
     shell.engine.poll()
-    assert str(shell.engine.state) == "paused"
+    assert str(shell.engine.state) == ("paused" if auto_pause else "focus")
     assert days == [True]
 
 

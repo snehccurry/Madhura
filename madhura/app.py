@@ -337,6 +337,7 @@ def start_services(ctx: AppContext) -> None:
     watcher = DayWatcher(ctx)
     ctx.day_watcher = watcher
     engine.away_detected.connect(lambda _gap: watcher.check())
+    engine.gap_skipped.connect(lambda _gap: watcher.check())
     ctx.settings.changed.connect(lambda key: watcher.check() if key == "day_start_hour" else None)
     watcher.start()
 

@@ -6,13 +6,13 @@ stretch is remembered; when input resumes, an :class:`AwayPanel` offers to remov
 ("Away for 14 min" · [Keep as focus] [Remove 14 min] → ``engine.discard_focused``; 60 s without an
 answer keeps it).
 
-Away time must never end up credited just because nobody was there to answer, so the open idle
-stretch is also the engine's *away probe* (:meth:`away_since`): a session that reaches its end
-while the user is away pauses where they left instead of completing, and a sleep/suspend gap
-closes the focus segment at the start of the stretch (the engine's away banner then covers the
-whole absence). A user pause forgets an idle stretch in progress. A panel that is still undecided
-when its session ends stays open and corrects the saved session row instead (it is cancelled when
-the session is abandoned or a new one starts).
+The open idle stretch is also the engine's *away probe* (:meth:`away_since`): a sleep/suspend gap
+closes the focus segment at the start of the stretch, so the whole absence is left out. A session
+that reaches its end while the user is away completes, and the panel is offered when they are back
+(it corrects the saved session row). With ``auto_pause`` on it pauses where they left instead. A
+user pause forgets an idle stretch in progress. A panel that is still undecided when its session
+ends stays open and corrects the saved row too (it is cancelled when the session is abandoned or a
+new one starts).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import logging
 import sqlite3
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 if TYPE_CHECKING:
     from madhura.context import AppContext
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 #: Idle this long during FOCUS counts as being away.
 AWAY_IDLE_SECONDS = 300.0
+#: A session ended while the user was away: how often to look for them coming back.
+RETURN_POLL_MS = 5_000
 
 
 class AwayService(QObject):
@@ -51,15 +53,23 @@ class AwayService(QObject):
         super().__init__(parent)
         self._ctx = ctx
         self._idle_start: float | None = None
+        #: Idle time before this epoch was already left out of the session (sleep).
+        self._skipped_until = 0.0
         self._sid: int | None = None
         self._panel: AwayPanel | None = None
         self._panel_sid: int | None = None
         self._away_pause_sid: int | None = None
+        #: (session id, away seconds inside it) of a session that ended while the user was away.
+        self._ended_away: tuple[int, float] | None = None
+        self._return_timer = QTimer(self)
+        self._return_timer.setInterval(RETURN_POLL_MS)
+        self._return_timer.timeout.connect(self.check)
         engine = ctx.engine
         engine.tick.connect(self.check)
         engine.state_changed.connect(self._on_state)
         engine.session_started.connect(lambda _sid: self._on_session_started())
         engine.session_finished.connect(self._on_session_finished)
+        engine.gap_skipped.connect(lambda _gap: self._forget_stretch())
         ctx.attention.changed.connect(lambda _state: self.check())
         set_probe = getattr(engine, "set_away_probe", None)
         if callable(set_probe):
@@ -119,6 +129,8 @@ class AwayService(QObject):
         """Sample input idle time; start or end an away stretch."""
         ctx = self._ctx
         engine = ctx.engine
+        if self._ended_away is not None:
+            self._check_return()
         if str(engine.state) != "focus":
             return
         idle = ctx.attention.input_idle_seconds()
@@ -131,7 +143,7 @@ class AwayService(QObject):
             self._idle_start = None
         if idle >= AWAY_IDLE_SECONDS:
             if self._idle_start is None:
-                self._idle_start = now - idle
+                self._idle_start = max(now - idle, self._skipped_until)
             return
         if self._idle_start is None:
             return
@@ -144,12 +156,32 @@ class AwayService(QObject):
         if offer < 60:
             return
         self.away_returned.emit(int(round(offer)))
-        self._offer(offer)
+        self._offer(offer, engine.session_id)
 
-    def _offer(self, seconds: float) -> None:
+    def _check_return(self) -> None:
+        """A session ended while the user was away: once they're back, offer to take that time off."""
+        pending = self._ended_away
+        idle = self._ctx.attention.input_idle_seconds()
+        if pending is None or (idle is not None and idle >= AWAY_IDLE_SECONDS):
+            return
+        self._forget_ended()
+        sid, away = pending
+        self.away_returned.emit(int(round(away)))
+        self._offer(away, sid)
+
+    def _forget_ended(self) -> None:
+        self._ended_away = None
+        self._return_timer.stop()
+
+    def _forget_stretch(self) -> None:
+        """Sleep already left the whole absence out of the session: nothing more to offer for it."""
+        self._skipped_until = self._ctx.clock.time()
+        self._idle_start = None
+        self._away_pause_sid = None
+
+    def _offer(self, seconds: float, sid: int | None) -> None:
         from madhura.ui.overlays.away_panel import AwayPanel
 
-        sid = self._ctx.engine.session_id
         panel = self.panel
         if panel is not None and panel.decision() is None:
             if self._panel_sid == sid:
@@ -206,6 +238,7 @@ class AwayService(QObject):
         self._sid = self._ctx.engine.session_id
         self._idle_start = None
         self._away_pause_sid = None
+        self._forget_ended()
         self._cancel_panel()
 
     def _on_state(self, state: str) -> None:
@@ -216,8 +249,23 @@ class AwayService(QObject):
             self._away_pause_sid = None
 
     def _on_session_finished(self, session_id: int, outcome: str, _restored: bool) -> None:
-        if str(outcome) == "abandoned" and self._panel_sid == int(session_id):
-            self._cancel_panel()
+        if str(outcome) == "abandoned":
+            if self._panel_sid == int(session_id):
+                self._cancel_panel()
+            return
+        start = self._idle_start
+        if start is None or self._sid != int(session_id):
+            return
+        away = self._ctx.clock.time() - start
+        try:
+            row = self._ctx.repo.get_session(int(session_id))
+        except sqlite3.Error:
+            log.exception("Could not read session %s", session_id)
+            return
+        away = min(away, float(row.focused_seconds)) if row is not None else 0.0
+        if away >= 60:
+            self._ended_away = (int(session_id), away)
+            self._return_timer.start()
 
     def _cancel_panel(self) -> None:
         panel = self._panel

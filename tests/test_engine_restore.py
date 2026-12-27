@@ -22,6 +22,7 @@ class Recorder:
         engine.break_started.connect(lambda s: self.events.append(("break_started", s)))
         engine.break_finished.connect(lambda n: self.events.append(("break_finished", n)))
         engine.away_detected.connect(lambda s: self.events.append(("away", s)))
+        engine.gap_skipped.connect(lambda s: self.events.append(("gap", s)))
 
     def without_ticks(self) -> list[tuple[Any, ...]]:
         return [e for e in self.events if e[0] != "tick"]
@@ -82,7 +83,8 @@ def test_restore_short_gap_resumes_focus_and_counts_gap(engine, fresh, repo, fak
     assert repo.kv_get("engine_snapshot")["last_alive"] == pytest.approx(fake_clock.time())
 
 
-def test_restore_long_gap_pauses_with_away(engine, fresh, repo, fake_clock) -> None:
+def test_restore_long_gap_pauses_with_away(engine, fresh, repo, settings_store, fake_clock) -> None:
+    settings_store.update(auto_pause=True)
     sid = crash_during_focus(engine, fake_clock)
     last_alive = repo.kv_get("engine_snapshot")["last_alive"]
     fake_clock.advance(3 * 3600)
@@ -102,6 +104,21 @@ def test_restore_long_gap_pauses_with_away(engine, fresh, repo, fake_clock) -> N
     row = repo.get_session(sid)
     assert row.outcome is Outcome.COMPLETED
     assert row.focused_seconds == 1500
+    assert row.paused_seconds == pytest.approx(3 * 3600, abs=1)
+
+
+def test_restore_long_gap_carries_on_by_default(engine, fresh, repo, fake_clock) -> None:
+    sid = crash_during_focus(engine, fake_clock)
+    fake_clock.advance(3 * 3600)
+    restored = fresh()
+    rec = Recorder(restored)
+    restored.restore()
+    assert restored.state is EngineState.FOCUS and restored.session_id == sid
+    assert restored.focused_seconds == pytest.approx(600)
+    assert rec.without_ticks() == [("state", "focus"), ("gap", 3 * 3600)]
+    run(restored, fake_clock, 900, step=30)
+    row = repo.get_session(sid)
+    assert row.outcome is Outcome.COMPLETED and row.focused_seconds == 1500
     assert row.paused_seconds == pytest.approx(3 * 3600, abs=1)
 
 

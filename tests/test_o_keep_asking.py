@@ -154,6 +154,7 @@ def test_quiet_mode_still_holds_check_ins(octx: AppContext, monkeypatch: pytest.
 
 
 def test_paused_for_misses_keeps_asking_and_an_answer_resumes(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     octx.settings.update(checkin_interval_seconds=30)
     start(octx)
@@ -182,6 +183,7 @@ def test_paused_for_misses_keeps_asking_and_an_answer_resumes(octx: AppContext, 
 
 
 def test_paused_check_in_focusing_back_also_resumes(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     octx.settings.update(checkin_interval_seconds=30)
     start(octx)
@@ -205,6 +207,7 @@ def test_a_pause_you_chose_is_left_alone(octx: AppContext) -> None:  # noqa: F81
 
 
 def test_opting_out_stops_the_paused_asking(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     octx.settings.update(checkin_interval_seconds=30)
     start(octx)
@@ -219,6 +222,7 @@ def test_opting_out_stops_the_paused_asking(octx: AppContext, monkeypatch: pytes
 
 
 def test_miss_pause_goes_back_to_when_you_went_idle(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     last_input = octx.clock.time()
     monkeypatch.setattr(octx.attention, "input_idle_seconds", lambda: octx.clock.time() - last_input)
     start(octx)

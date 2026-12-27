@@ -31,6 +31,7 @@ class Recorder:
         engine.break_started.connect(lambda s: self.events.append(("break_started", s)))
         engine.break_finished.connect(lambda n: self.events.append(("break_finished", n)))
         engine.away_detected.connect(lambda s: self.events.append(("away", s)))
+        engine.gap_skipped.connect(lambda s: self.events.append(("gap", s)))
 
     def without_ticks(self) -> list[tuple[Any, ...]]:
         return [e for e in self.events if e[0] != "tick"]
@@ -384,7 +385,8 @@ def test_start_from_break_ends_it_first(engine: FocusEngine) -> None:
 # ================================================================== gaps & clock changes
 
 
-def test_suspend_gap_pauses_and_reports_away(engine: FocusEngine, repo, fake_clock: FakeClock) -> None:
+def test_suspend_gap_pauses_and_reports_away(engine: FocusEngine, repo, settings_store, fake_clock: FakeClock) -> None:
+    settings_store.update(auto_pause=True)
     rec = Recorder(engine)
     engine.start("Task", 60)
     run(engine, fake_clock, 600, step=1)
@@ -399,6 +401,25 @@ def test_suspend_gap_pauses_and_reports_away(engine: FocusEngine, repo, fake_clo
     engine.resume()
     run(engine, fake_clock, 30)
     assert engine.focused_seconds == pytest.approx(630)
+
+
+def test_sleep_never_pauses_by_default(engine: FocusEngine, repo, fake_clock: FakeClock) -> None:
+    """Default: the session carries on after sleep, and the time asleep isn't counted."""
+    rec = Recorder(engine)
+    sid = engine.start("Task", 60)
+    run(engine, fake_clock, 600, step=1)
+    rec.clear()
+    fake_clock.advance(2 * 3600)
+    engine.poll()
+    assert engine.state is EngineState.FOCUS and engine.session_id == sid
+    assert rec.without_ticks() == [("gap", 7200)]
+    assert engine.focused_seconds == pytest.approx(600)
+    assert engine.paused_seconds == pytest.approx(7200)
+    assert repo.kv_get("engine_snapshot")["state"] == "focus"
+    run(engine, fake_clock, 50 * 60, step=30)
+    row = repo.get_session(sid)
+    assert row.outcome is Outcome.COMPLETED and row.focused_seconds == 3600
+    assert row.paused_seconds == pytest.approx(7200, abs=1)
 
 
 def test_small_gap_is_counted(engine: FocusEngine, fake_clock: FakeClock) -> None:

@@ -377,6 +377,12 @@ class SettingsPage(PageScroll):
             "Unanswered check-ins count as missed — never as focused.",
             _TIMEOUT_OPTIONS,
         )
+        self._toggle(
+            g,
+            "auto_pause",
+            "Pause when I seem away",
+            "Off: a session never pauses by itself. On: missed check-ins, sleep or being away at the end pause it.",
+        )
 
     def set_checkin_interval(self, seconds: Any) -> None:
         """Pick the check-in interval in seconds: 30 / 60 / 120 set ``checkin_interval_seconds``,

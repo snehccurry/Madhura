@@ -84,6 +84,9 @@ class FocusEngine(QObject):
     break_started = Signal(int)
     break_finished = Signal(bool)
     away_detected = Signal(int)
+    #: Seconds of sleep / not running that were left out of a session that carried on (see
+    #: :meth:`_carry_on`); the state is still FOCUS.
+    gap_skipped = Signal(int)
 
     def __init__(self, repo: Any, settings_store: Any, clock: Clock, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -109,10 +112,10 @@ class FocusEngine(QObject):
         """Install a callable returning the epoch since which the user has been away from the
         computer (input idle), or None (``AwayService`` provides it where idle time is known).
 
-        It is consulted synchronously so away time is never credited: a session that reaches its
-        end while the user is away pauses where they left instead of completing, and a
-        sleep/suspend gap closes the focus segment there instead of at the last poll (both emit
-        ``away_detected`` with the whole time away).
+        It is consulted synchronously. A sleep/suspend gap closes the focus segment where the user
+        left instead of at the last poll. With ``auto_pause`` on, a session that reaches its end
+        while the user is away also pauses there instead of completing (``away_detected``); with it
+        off the session completes and ``AwayService`` offers to take the away time off.
         """
         self._away_probe = probe
 
@@ -710,6 +713,31 @@ class FocusEngine(QObject):
         if self._gen == gen:
             self._emit_tick()
 
+    def _auto_pause(self) -> bool:
+        """``settings.auto_pause``: may the engine pause a session on its own? Off by default."""
+        return bool(getattr(self._cfg(), "auto_pause", False))
+
+    def _carry_on(self, at: float, now: float) -> None:
+        """Leave ``[at, now]`` out of the focused time (it counts as paused) and keep focusing."""
+        seg = self._segment_start if self._segment_start is not None else at
+        gap = max(0.0, now - at)
+        self._focused_before = min(float(self._planned), self._focused_before + max(0.0, at - seg))
+        self._paused_before += gap
+        self._segment_start = now
+        self._pause_start = None
+        self._state = EngineState.FOCUS
+        self._persist(now)
+        gen = self._bump()
+        self._last_poll = now
+        self._arm()
+        log.info("Not running for %.0f s during focus; session carried on without that time", gap)
+        self._emit_state()
+        if self._gen != gen:
+            return
+        self.gap_skipped.emit(int(round(gap)))
+        if self._gen == gen:
+            self._emit_tick()
+
     def _shift_anchors(self, delta: float) -> None:
         if self._segment_start is not None:
             self._segment_start += delta
@@ -740,7 +768,10 @@ class FocusEngine(QObject):
             if state is EngineState.FOCUS:
                 at = self._away_since(self._last_poll)
                 at = self._last_poll if at is None else at
-                self._suspend_to_paused(at, now - at, now)
+                if self._auto_pause():
+                    self._suspend_to_paused(at, now - at, now)
+                else:
+                    self._carry_on(at, now)
                 return
             if state is EngineState.BREAK and self._break_start is not None:
                 if now >= self._break_start + self._break_total:
@@ -755,7 +786,8 @@ class FocusEngine(QObject):
 
         if state is EngineState.FOCUS and self._segment_start is not None:
             if self._focused_before + (now - self._segment_start) >= self._planned:
-                away = self._away_since(self._segment_start + self._planned - self._focused_before)
+                end = self._segment_start + self._planned - self._focused_before
+                away = self._away_since(end) if self._auto_pause() else None
                 if away is not None:
                     # Reached the end while the user is away: pause where they left, credit nothing more.
                     self._suspend_to_paused(away, now - away, now)
@@ -915,6 +947,9 @@ class FocusEngine(QObject):
             self._arm()
             self._emit_state()
             self._emit_tick()
+            return
+        if not self._auto_pause():
+            self._carry_on(last_alive, now)
             return
         self._focused_before = min(float(self._planned), focused_at_death)
         self._segment_start = None

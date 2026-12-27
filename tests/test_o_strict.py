@@ -285,6 +285,7 @@ def test_strict_checkins_are_frequent_and_not_adaptive(sctx: AppContext) -> None
 
 
 def test_strict_checkins_one_miss_pauses(sctx: AppContext) -> None:
+    sctx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     _focus(sctx)
     paused: list[bool] = []
     sctx.checkins.auto_paused.connect(lambda: paused.append(True))

@@ -375,6 +375,7 @@ def test_hover_pauses_the_timeout_and_resumes_with_ten_seconds(octx: AppContext)
 
 
 def test_two_consecutive_misses_pause_at_the_first_fire(octx: AppContext) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     paused: list[int] = []
     ck.auto_paused.connect(lambda: paused.append(1))
@@ -582,6 +583,7 @@ def test_misses_while_typing_never_pause(octx: AppContext, monkeypatch: pytest.M
 
 
 def test_misses_while_idle_still_pause(octx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     monkeypatch.setattr(octx.attention, "input_idle_seconds", lambda: 10_000.0)
     start(octx)
@@ -591,3 +593,33 @@ def test_misses_while_idle_still_pause(octx: AppContext, monkeypatch: pytest.Mon
     advance(octx, 61, 1)
     assert str(octx.engine.state) == "paused"
     assert ck.paused_by_misses is True
+
+
+@pytest.mark.parametrize("mode", ["gentle", "strict"])
+def test_missed_checkins_never_pause_by_default(octx: AppContext, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:  # noqa: F811
+    """The owner's report: a session was suspended over and over while away from the keyboard.
+    Every miss is recorded and it keeps asking, but the session runs on, in strict mode too."""
+    octx.settings.update(nudge_mode=mode)
+    ck = octx.checkins
+    paused: list[int] = []
+    ck.auto_paused.connect(lambda: paused.append(1))
+    monkeypatch.setattr(octx.attention, "input_idle_seconds", lambda: 10_000.0)
+    start(octx, minutes=120)
+    for _ in range(5):
+        run_to_prompt(octx, step=1)
+        advance(octx, 61, 1)
+    assert records(octx) == [("missed", None)] * 5
+    assert str(octx.engine.state) == "focus" and paused == []
+    assert octx.engine.paused_seconds == 0
+    assert ck.seconds_until_next() is not None
+
+
+def test_question_left_open_over_sleep_is_not_a_miss(octx: AppContext) -> None:  # noqa: F811
+    ck = octx.checkins
+    start(octx, minutes=120)
+    run_to_prompt(octx, step=1)
+    octx.clock.advance(3600)  # type: ignore[attr-defined]
+    octx.engine.poll()
+    assert str(octx.engine.state) == "focus"
+    assert ck.prompt_mode is None and records(octx) == []
+    assert ck.seconds_until_next() == pytest.approx(BASE, abs=1)

@@ -183,6 +183,7 @@ def test_session_completing_just_after_the_return_keeps_the_panel(octx: AppConte
 
 def test_reaching_the_end_while_away_pauses_where_the_user_left(octx: AppContext, idle: Idle) -> None:  # noqa: F811
     """Windows/macOS, lock the PC and leave: the block must not complete with the away time in it."""
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     away: list[int] = []
     octx.engine.away_detected.connect(away.append)
     finished: list[str] = []
@@ -208,6 +209,7 @@ def test_reaching_the_end_while_away_pauses_where_the_user_left(octx: AppContext
 
 def test_long_block_away_after_answering_checkins_is_not_credited(octx: AppContext, idle: Idle) -> None:  # noqa: F811
     """The review probe: 60-min block, 20 min of work answering "Focused", then 60 min away."""
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     ck = octx.checkins
     sid = octx.engine.start("Write", 60)
     for _ in range(20 * 6):
@@ -233,6 +235,7 @@ def test_completion_without_an_away_stretch_is_normal(octx: AppContext, idle: Id
 
 
 def test_sleep_during_an_idle_stretch_pauses_at_its_start(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     away: list[int] = []
     octx.engine.away_detected.connect(away.append)
     sid = octx.engine.start("Write", 60)
@@ -252,6 +255,7 @@ def test_sleep_during_an_idle_stretch_pauses_at_its_start(octx: AppContext, idle
 
 
 def test_sleep_without_an_idle_stretch_still_pauses_at_the_last_poll(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    octx.settings.update(auto_pause=True)  # the opt-in: Madhura may pause the session
     octx.engine.start("Write", 60)
     work(octx, idle, 10 * 60)
     octx.clock.advance(3600)  # type: ignore[attr-defined]
@@ -311,3 +315,52 @@ def test_a_broken_away_probe_never_stops_the_engine(octx: AppContext, idle: Idle
     assert str(octx.engine.state) == "idle"
     assert str(octx.repo.get_session(sid).outcome) == "completed"
     octx.engine.set_away_probe(octx.away.away_since)
+
+
+def test_ending_while_away_completes_and_offers_the_time_back(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    """Default: nothing pauses. The block completes, and once you're back Madhura offers to take
+    the time you were away off the saved session."""
+    sid = octx.engine.start("Write", 25)
+    work(octx, idle, 5 * 60)  # last input at 5:00
+    advance(octx, 30 * 60, 1)
+    assert str(octx.engine.state) == "idle"
+    row = octx.repo.get_session(sid)
+    assert str(row.outcome) == "completed" and row.focused_seconds == 25 * 60
+    assert octx.away.panel is None  # nobody there to answer yet
+    idle.touch()
+    octx.away.check()
+    panel = octx.away.panel
+    assert panel is not None and octx.away.panel_session_id == sid
+    assert panel.seconds() == pytest.approx(20 * 60, abs=3)
+    panel.remove_button.click()
+    assert octx.repo.get_session(sid).focused_seconds == pytest.approx(5 * 60, abs=3)
+    octx.away.check()
+    assert not octx.away._return_timer.isActive()  # noqa: SLF001
+
+
+def test_a_new_session_forgets_the_pending_offer(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    octx.engine.start("Write", 25)
+    work(octx, idle, 5 * 60)
+    advance(octx, 30 * 60, 1)
+    octx.engine.start("Next", 30)
+    idle.touch()
+    advance(octx, 5, 1)
+    assert octx.away.panel is None
+
+
+def test_sleep_while_away_leaves_the_whole_absence_out(octx: AppContext, idle: Idle) -> None:  # noqa: F811
+    octx.engine.start("Write", 60)
+    work(octx, idle, 5 * 60)
+    advance(octx, 20 * 60, 1)
+    octx.clock.advance(2 * 3600)  # type: ignore[attr-defined]
+    octx.engine.poll()
+    engine = octx.engine
+    assert str(engine.state) == "focus"
+    assert engine.focused_seconds == pytest.approx(5 * 60, abs=2)
+    idle.touch()
+    advance(octx, 2, 1)
+    assert octx.away.panel is None  # already left out: nothing to offer
+    go_away(octx, idle, 7 * 60)  # a new stretch after waking is offered as usual
+    assert octx.away.panel.seconds() == pytest.approx(7 * 60, abs=3)
+    engine.pause()
+    assert not octx.away.paused_while_away  # the user's own pause, not Madhura's

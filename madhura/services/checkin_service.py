@@ -18,15 +18,17 @@ The interval is ``checkin_interval_seconds`` (30 s / 1 min / 2 min) when set, el
 time, never longer than the interval (so a 30 s interval really asks every 30 s; hovering the popup
 pauses it, resuming with ≥ 10 s) → 'missed'. Once "Focusing back" is chosen the answer is
 'drifted': the reason step answers itself after 6 s, and the service records it anyway if that
-step goes away (inline prompt left behind) or never finishes. Two consecutive misses pause the
-session at the fire time of the first one.
+step goes away (inline prompt left behind) or never finishes.
+
+A missed check-in never pauses the session unless ``auto_pause`` is on. With it on, two
+consecutive misses pause the session at the fire time of the first one.
 
 Strict mode (``nudge_mode == "strict"``) makes check-ins spot checks: at most
 :data:`STRICT_INTERVAL_MINUTES` apart, no adaptive spacing, a random ±:data:`STRICT_JITTER`
-spread so they can't be anticipated, and a single miss pauses the session. Whenever focused time moves backwards (that pause,
-removed away time, an away/sleep pause) the schedule restarts one interval from it
-(:meth:`CheckInService.reanchor`). Pausing or ending the session closes an open prompt without a
-record.
+spread so they can't be anticipated, and with ``auto_pause`` on a single miss pauses the session.
+Whenever focused time moves backwards (that pause, removed away time, an away/sleep pause) or time
+was left out (sleep), the schedule restarts one interval from it (:meth:`CheckInService.reanchor`).
+Pausing or ending the session closes an open prompt without a record.
 
 Asking never stops while you're away: when the session was paused *for* you (missed check-ins, or
 it paused while you were away) and ``nudge_when_away`` is on, a "Back on <task>?" check-in keeps
@@ -142,6 +144,7 @@ class CheckInService(QObject):
         engine.state_changed.connect(self._on_state_changed)
         engine.tick.connect(self.evaluate)
         engine.away_detected.connect(lambda _gap: self.reanchor())
+        engine.gap_skipped.connect(lambda _gap: self._on_gap_skipped())
         s.changed.connect(self._on_setting)
         ctx.attention.changed.connect(self._on_attention)
         if engine.is_active and engine.session_id is not None:
@@ -484,6 +487,8 @@ class CheckInService(QObject):
         self._record(p.session_id, "missed", None)
         self._planner.record("missed")
         self.answered.emit("missed")
+        if not ctx.settings.get("auto_pause"):
+            return  # noted, and asked again next time; the session is never paused for the user
         if self._active_since(p.fired_epoch):
             # Typed or moved the mouse while the prompt was up: at the computer and busy, not
             # away. The miss stays in the history but never pauses the session (strict mode
@@ -630,8 +635,17 @@ class CheckInService(QObject):
         elif state == "focus":
             self.evaluate()
 
+    def _on_gap_skipped(self) -> None:
+        """The computer slept and the session carried on: a question left open over the gap was
+        never seen (no record), and the next one is a full interval away."""
+        self._drop_prompt()
+        self._reset_misses()
+        self.reanchor()
+
     def _on_setting(self, key: str) -> None:
         s = self._ctx.settings
+        if key == "auto_pause":
+            self._reset_misses()
         if key in ("checkin_interval_minutes", "checkin_interval_seconds", "checkin_adaptive", "nudge_mode"):
             self._configure_planner()
         elif key == "checkin_enabled" and not s.get("checkin_enabled"):
