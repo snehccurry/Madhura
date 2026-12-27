@@ -320,7 +320,7 @@ python -m pip install .
 madhura
 ```
 
-Command-line options: `--minimized` starts in the tray, `--version` prints the version.
+Command-line options: `--minimized` starts in the tray, `--data-dir FOLDER` keeps the data in that folder, `--version` prints the version.
 `--autostart` is what *Launch at login* uses.
 
 - **Linux:** the tray and *Launch at login* (an XDG autostart entry) need a desktop with a system tray. On GNOME that means the AppIndicator extension. Under Wayland, Madhura prefers XWayland (`xcb`) when it's available, because the tray, window raising and positioning work better there, and falls back to native Wayland. Qt's `xcb` plugin needs `libxcb-cursor0`.
@@ -406,7 +406,7 @@ and keeps the previous version next to it (`….before-madhura`). *Disconnect* r
 | macOS | `~/Library/Application Support/Madhura` |
 | Linux | `$XDG_DATA_HOME/madhura` (usually `~/.local/share/madhura`) |
 
-Set the `MADHURA_DATA_DIR` environment variable to keep the data somewhere else, for example
+Set the `MADHURA_DATA_DIR` environment variable, or start Madhura with `--data-dir FOLDER`, to keep the data somewhere else, for example
 for a portable copy on a USB drive. Settings → Data → *Open folder* opens the folder. It holds:
 
 - `madhura.db`: one SQLite database with your sessions, check-ins, tasks, habits and notes.
