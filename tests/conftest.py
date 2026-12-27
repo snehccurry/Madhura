@@ -54,6 +54,17 @@ def _system_clock_24h() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_ai_apps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Settings → Connections never reads or changes this machine's Claude or Codex settings:
+    no test sees one unless it makes its own (see test_connector_clients.py)."""
+    from madhura.connector import clients
+
+    monkeypatch.setattr(clients, "claude_config_files", lambda: [])
+    monkeypatch.setattr(clients, "_claude_cli", lambda: None)
+    monkeypatch.setattr(clients, "codex_config_file", lambda: tmp_path / "no-codex" / "config.toml")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_user_input(monkeypatch: pytest.MonkeyPatch) -> None:
     """The app's attention monitor never reads this machine's real keyboard/mouse idle time or
     presentation state: tests see "can't tell" (None) and "available", as on headless CI. Without

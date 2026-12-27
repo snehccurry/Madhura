@@ -71,6 +71,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--autostart", action="store_true", help="launched at login: start in the tray")
     parser.add_argument("--minimized", action="store_true", help="start hidden in the tray (or minimized)")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    parser.add_argument("--mcp", action="store_true", help="connector for AI apps (MCP on stdin/stdout); they start it")
     # Hidden: headless completeness check of this install / frozen build (see madhura.selftest).
     parser.add_argument("--self-test", nargs="?", const="", default=None, metavar="REPORT", help=argparse.SUPPRESS)
     args, _unknown = parser.parse_known_args(list(argv))
@@ -521,6 +522,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not argv_list:
         argv_list = [APP_NAME.lower()]
     args = parse_args(argv_list[1:])
+    if args.mcp:
+        from madhura.connector import server
+
+        return server.run()
     if args.self_test is not None:
         from madhura import selftest
 
@@ -589,6 +594,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     start_services(ctx)
 
     guard.show_requested.connect(lambda: window.show_main(activate=True))
+    from madhura.services.connector import ConnectorService
+
+    guard.call_handler = ConnectorService(ctx).handle
     app.aboutToQuit.connect(lambda: shutdown(ctx))
     app.commitDataRequest.connect(lambda _manager: flush_data(ctx))
 

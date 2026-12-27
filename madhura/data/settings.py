@@ -97,6 +97,8 @@ class Settings:
     nudge_idle_minutes: int = 5
     #: "What if I don't?" for nudges about something without its own, in the user's words.
     nudge_fear: str = ""
+    #: AI apps connected through ``madhura.connector`` may read and change the plan.
+    connector_enabled: bool = False
     work_days: int = 31
     work_start: str = "09:00"
     work_end: str = "18:00"
@@ -192,6 +194,7 @@ VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "nudge_mode": _choice(NUDGE_MODES),
     "nudge_idle_minutes": _int_range(1, 60),
     "nudge_fear": _short_text(FEAR_MAX),
+    "connector_enabled": _is_bool,
     "work_days": _int_range(0, 127),
     "work_start": _hhmm,
     "work_end": _hhmm,

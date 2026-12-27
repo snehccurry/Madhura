@@ -19,14 +19,17 @@ import atexit
 import logging
 import os
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from madhura import __version__
+from madhura.connector import clients
 from madhura.core.models import FEAR_MAX, clean_fear
 from madhura.data.settings import (
     CHECKIN_FAST_INTERVALS,
@@ -83,6 +86,7 @@ GROUP_TITLES: tuple[str, ...] = (
     "Sound",
     "Appearance",
     "System",
+    "Connections",
     "Data",
     "About",
 )
@@ -183,6 +187,9 @@ class SettingsPage(PageScroll):
     buttons. :meth:`on_shown` re-reads launch-at-login status.
     """
 
+    #: An AI app was connected or disconnected: key, connect, error ("" = it worked).
+    _client_done = Signal(str, bool, str)
+
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
         super().__init__(MAX_WIDTH, parent, spacing=0)
         self._ctx = ctx
@@ -205,6 +212,7 @@ class SettingsPage(PageScroll):
         self._build_sound()
         self._build_appearance()
         self._build_system()
+        self._build_connections()
         self._build_data()
         self._build_about()
 
@@ -601,6 +609,90 @@ class SettingsPage(PageScroll):
             "Open quietly in the tray without showing the window." if tray else "Open minimized to the taskbar.",
         )
 
+    # ================================================================== Connections
+    def _build_connections(self) -> None:
+        g = self._group("Connections", "Let Claude or Codex plan your day in Madhura. You just talk to them.")
+        self._toggle(
+            g,
+            "connector_enabled",
+            "Let AI apps use Madhura",
+            "They can see and change your goals, habits and sessions. What they read goes to the company behind the app.",
+        )
+        self.client_rows: dict[str, SettingsRow] = {}
+        self.client_buttons: dict[str, Button] = {}
+        self._client_busy: str | None = None
+        for client in clients.CLIENTS:
+            button = Button("Connect", "secondary", icon="sparkle")
+            button.setMinimumWidth(_ACTION_MIN_WIDTH)
+            button.clicked.connect(lambda _c=False, c=client: self._on_client_clicked(c))
+            self.client_buttons[client.key] = button
+            self.client_rows[client.key] = g.add(client.name, "Not connected", button)
+        self.copy_command_button = Button("Copy command", "secondary", icon="note")
+        self.copy_command_button.setMinimumWidth(_ACTION_MIN_WIDTH)
+        self.copy_command_button.clicked.connect(self.copy_connector_command)
+        g.add("Another app", "For any app on this computer that works with MCP servers.", self.copy_command_button)
+        self._client_done.connect(self._on_client_done)
+        self._refresh_clients()
+
+    def _refresh_clients(self) -> None:
+        for client in clients.CLIENTS:
+            busy = self._client_busy == client.key
+            state = client.state()
+            text, action, tone = {
+                clients.CONNECTED: ("Connected", "Disconnect", None),
+                clients.OUTDATED: ("Connected to an older copy of Madhura.", "Reconnect", "warning"),
+                clients.NOT_INSTALLED: ("Not found on this computer.", "Connect", None),
+            }.get(state, ("Not connected", "Connect", None))
+            button = self.client_buttons[client.key]
+            button.setText("Working…" if busy else action)
+            button.setEnabled(self._client_busy is None and state != clients.NOT_INSTALLED)
+            self.client_rows[client.key].set_description(text)
+            self._set_desc_tone(self.client_rows[client.key], tone)
+
+    def _on_client_clicked(self, client: clients.Client) -> None:
+        if self._client_busy is None:
+            self.set_client(client, connect=client.state() != clients.CONNECTED)
+
+    def set_client(self, client: clients.Client, *, connect: bool) -> threading.Thread:
+        """Connect or disconnect an AI app in the background (its own command can take seconds)."""
+        self._client_busy = client.key
+        self._refresh_clients()
+
+        def work() -> None:
+            error = ""
+            try:
+                client.set(connect)
+            except clients.ClientError as exc:
+                error = str(exc)
+            except OSError:
+                log.exception("Could not change the settings of %s", client.name)
+                error = f"Couldn't change the settings of {client.name}."
+            try:
+                self._client_done.emit(client.key, connect, error)
+            except RuntimeError:  # the page is gone: Madhura is quitting
+                log.debug("Settings page closed while connecting", exc_info=True)
+
+        thread = threading.Thread(target=work, name=f"connect-{client.key}", daemon=True)
+        thread.start()
+        return thread
+
+    def _on_client_done(self, key: str, connect: bool, error: str) -> None:
+        self._client_busy = None
+        client = next(c for c in clients.CLIENTS if c.key == key)
+        if error:
+            self._toast(error, "error")
+        elif connect:
+            self._set("connector_enabled", True)
+            self._toast(f"{client.name} is connected. {client.then}", "success")
+        else:
+            self._toast(f"{client.name} is disconnected.")
+        self._refresh_clients()
+
+    def copy_connector_command(self) -> None:
+        """Put the connector's command on the clipboard."""
+        QGuiApplication.clipboard().setText(clients.command_text())
+        self._toast("Command copied. Add it to your app as an MCP server.", "success")
+
     def _set_desc_tone(self, row: SettingsRow, tone: str | None) -> None:
         theme.set_prop(row.description_label, "tone", tone or "")
 
@@ -959,3 +1051,4 @@ class SettingsPage(PageScroll):
             sync()
         self._update_dependents()
         self._refresh_autostart()
+        self._refresh_clients()

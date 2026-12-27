@@ -119,11 +119,11 @@ def _default_data_dir() -> Path:
     return root / "madhura"
 
 
-def data_dir() -> Path:
-    """Per-user data directory (MADHURA_DATA_DIR first), created if missing."""
+def data_dir(*, create: bool = True) -> Path:
+    """Per-user data directory (MADHURA_DATA_DIR first), created if missing (unless ``create=False``)."""
     override = os.environ.get(ENV_DATA_DIR)
     path = Path(override).expanduser() if override else _default_data_dir()
-    return _ensure(path)
+    return _ensure(path) if create else path
 
 
 def db_path() -> Path:

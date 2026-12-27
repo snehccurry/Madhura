@@ -31,6 +31,7 @@ DEFAULTS = {
     "nudge_mode": "gentle",
     "nudge_idle_minutes": 5,
     "nudge_fear": "",
+    "connector_enabled": False,
     "work_days": 31,
     "work_start": "09:00",
     "work_end": "18:00",

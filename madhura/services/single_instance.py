@@ -1,4 +1,5 @@
-"""Single-instance guard (spec §7.5): QLockFile is the authority, QLocalServer carries "show".
+"""Single-instance guard (spec §7.5): QLockFile is the authority, QLocalServer carries "show" and the
+connector's calls ("call {json}" → "reply {json}", see ``madhura.connector``).
 
 Usage (app.py)::
 
@@ -18,6 +19,7 @@ import hashlib
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Signal
@@ -26,7 +28,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from madhura import paths
 from madhura.core.models import ValueEnum
 
-__all__ = ["SingleInstance", "InstanceStatus", "server_name_for"]
+__all__ = ["SingleInstance", "InstanceStatus", "server_name_for", "server_names", "CALL_PREFIX", "REPLY_PREFIX"]
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +41,12 @@ _LOCK_WAIT_MS = 100
 #: ServerNotFound/ConnectionRefused on Unix but can surface as other errors on Windows.
 _CONNECT_DEADLINE_MS = 2500
 _CONNECT_RETRY_MS = 100
+
+#: A connector call and its answer: prefix, one line of JSON, newline.
+CALL_PREFIX = b"call "
+REPLY_PREFIX = b"reply "
+#: Longest unfinished line kept per connection (calls are a few KB).
+_MAX_BUFFER = 1_000_000
 
 
 class InstanceStatus(ValueEnum):
@@ -53,14 +61,25 @@ class InstanceStatus(ValueEnum):
         return self is InstanceStatus.PRIMARY
 
 
-def server_name_for(data_dir: Path) -> str:
-    """``madhura-`` + sha1(f"{user}|{resolved data dir}")[:16]."""
+def _server_name(location: str) -> str:
     try:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001 - getuser can fail in odd environments
         user = "user"
-    digest = hashlib.sha1(f"{user}|{Path(data_dir).resolve()}".encode()).hexdigest()[:16]
+    digest = hashlib.sha1(f"{user}|{location}".encode()).hexdigest()[:16]
     return f"madhura-{digest}"
+
+
+def server_name_for(data_dir: Path) -> str:
+    """``madhura-`` + sha1(f"{user}|{resolved data dir}")[:16]."""
+    return _server_name(str(Path(data_dir).resolve()))
+
+
+def server_names(data_dir: Path) -> list[str]:
+    """Names a client should try: :func:`server_name_for`, then the same for the folder as written.
+    Inside a Windows Store app (a connector started by one) the folder can resolve to a private
+    copy, while Madhura itself runs outside and used the plain path."""
+    return list(dict.fromkeys([server_name_for(data_dir), _server_name(os.path.abspath(data_dir))]))
 
 
 class SingleInstance(QObject):
@@ -77,6 +96,8 @@ class SingleInstance(QObject):
         self._buffers: dict[int, bytes] = {}
         self.disabled = paths.no_single_instance()
         self.error: str | None = None
+        #: Answers a connector call (JSON text in, JSON text out); None = calls are ignored.
+        self.call_handler: Callable[[str], str] | None = None
         self._last_failure: str | None = None
 
     @property
@@ -219,8 +240,26 @@ class SingleInstance(QObject):
             if line.strip() == b"show":
                 log.info("Another launch asked us to show the window")
                 self.show_requested.emit()
-        if sock in self._clients:
-            self._buffers[id(sock)] = data[-256:]
+            elif line.startswith(CALL_PREFIX) and self.call_handler is not None:
+                self._answer(sock, line[len(CALL_PREFIX) :])
+        if len(data) > _MAX_BUFFER:
+            log.warning("Dropping a connection that sent an endless line")
+            sock.abort()
+        elif sock in self._clients:
+            self._buffers[id(sock)] = data
+
+    def _answer(self, sock: QLocalSocket, request: bytes) -> None:
+        handler = self.call_handler
+        if handler is None:
+            return
+        try:
+            reply = handler(request.decode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001 - a bad call must never take the app down
+            log.exception("A connector call failed")
+            reply = '{"ok": false, "error": "Something went wrong in Madhura. Nothing else was changed."}'
+        if sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
+            sock.write(REPLY_PREFIX + reply.encode("utf-8", "replace") + b"\n")
+            sock.flush()
 
     def _drop(self, sock: QLocalSocket) -> None:
         if sock in self._clients:
@@ -232,6 +271,13 @@ class SingleInstance(QObject):
 
     def release(self) -> None:
         """Stop listening and unlock (on quit)."""
+        # Hang up first: deleting the server deletes open sockets, whose last "disconnected" would
+        # reach _drop with an object that is already being destroyed.
+        clients, self._clients = self._clients, []
+        self._buffers.clear()
+        for sock in clients:
+            sock.blockSignals(True)
+            sock.abort()
         if self._server is not None:
             self._server.close()
             self._server.deleteLater()

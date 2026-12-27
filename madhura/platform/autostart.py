@@ -154,6 +154,11 @@ def _module_args(source_root: str | None) -> list[str]:
     return ["-c", SOURCE_BOOTSTRAP, source_root] if source_root else ["-m", "madhura"]
 
 
+def source_module_args() -> list[str]:
+    """Interpreter arguments that run this source checkout, whatever the current folder is."""
+    return _module_args(_source_root())
+
+
 def launch_command() -> list[str]:
     """argv used to start Madhura at login on this OS: the frozen exe, or the interpreter running
     ``-m madhura`` (Linux sets the entry's working folder instead; Windows can't, so a checkout
