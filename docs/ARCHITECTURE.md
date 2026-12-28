@@ -384,12 +384,17 @@ way back:
   started on that goal gets them too. Only <kbd>Esc</kbd> throws them away.
 - That can happen in the middle of a sentence. So unless the user confirmed the words (<kbd>Enter</kbd>,
   *Save*, *Lock in*), an empty field removes nothing, and when other words are replaced a note shows them,
-  with *Undo* (`save_words()` in `_idle_helpers.py`).
+  with *Undo* (`save_words()` in `_idle_helpers.py`). The note stays until the window has been on screen
+  long enough to read it, and there is one per goal: it keeps the last words that were entered on purpose.
+- *Lock in* confirms only what the card has shown. When a typed title matches a goal whose words were not
+  on the card, the two points above hold as well.
 - While the user is busy on the plan card nothing is saved to the goal there: the words can be for a title
   they type next. When that goal is finished or moved elsewhere meanwhile, the card waits until the cursor
   leaves the field.
 - Words without a goal stay with their title until a block starts from the card, also over a restart (kv
-  `plan_card_words`). When the break's *Next block* needs the card, they wait and come back after it.
+  `plan_card_words`). When the break's *Next block* needs the card, they wait and come back after it. They
+  also come back when that block ended too soon to be kept (under 60 seconds).
+- What stands on the card is written to that key a second after the last key press, in case of a crash.
 
 `flush_data()` does the same when Madhura quits, and for an open goal form.
 

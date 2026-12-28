@@ -193,6 +193,14 @@ def test_abandoning_a_block_on_a_skipped_goal_leaves_everything_as_it_was(repo: 
     assert repo.skipped_goals() == set() and d
 
 
+def test_an_abandoned_block_leaves_the_one_before_it_the_last(repo: Repository) -> None:
+    a, b, c, d = (repo.add_task(t, plan_date=DAY) for t in "ABCD")
+    _block(repo, c, "ended_early")
+    _block(repo, d, "abandoned")
+    repo.set_task_done(c, True)
+    assert repo.skipped_goals() == {a, b}
+
+
 def test_deleting_the_goal_that_was_finished_early_keeps_the_place(repo: Repository) -> None:
     a, b, c = (repo.add_task(t, plan_date=DAY) for t in "ABC")
     _block(repo, b, "ended_early")

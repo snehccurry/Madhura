@@ -48,8 +48,9 @@ RECOVERED_FROM_KEY = "recovered_from"
 #: The highest id of a deleted task (see ``Repository._new_task_id``).
 _LAST_DELETED_TASK = "last_deleted_task"
 #: The goals of a day that were skipped, see ``Repository.skipped_goals``: ``{"date": day, "ids": [...],
-#: "block": id, "passed": [...], "back": [...]}``. The last three are about the session started last: its
-#: id, the goals above its own, and the skipped ones that count again because of it.
+#: "block": id, "passed": [...], "back": [...], "was": [...]}``. The last four are about the session started
+#: last: its id, the goals above its own, the skipped ones that count again because of it, and "block" and
+#: "passed" of the session before, in case this one is abandoned.
 _SKIPPED_GOALS = "skipped_goals"
 
 _SESSION_FIELDS = {
@@ -336,7 +337,9 @@ class Repository:
                 day = [g.id for g in goals]
                 back = skips["ids"] & (set(day[day.index(planned_task_id) :]) if planned_task_id in day else {planned_task_id})
                 skips["ids"] -= back
-            self._save_skips(skips | {"block": session_id, "passed": chain.open_above(goals, planned_task_id), "back": back})
+            was = [skips["block"], sorted(skips["passed"])]
+            passed = chain.open_above(goals, planned_task_id)
+            self._save_skips(skips | {"block": session_id, "passed": passed, "back": back, "was": was})
         return session_id
 
     def update_session(self, session_id: int, **fields: Any) -> None:
@@ -807,7 +810,9 @@ class Repository:
         """A block was abandoned: what was skipped before it is skipped again."""
         skips = self._skips()
         if skips["block"] == session_id:
-            self._save_skips(skips | {"ids": skips["ids"] | skips["back"], "back": set(), "passed": set()})
+            block, passed = skips["was"]
+            ids = skips["ids"] | skips["back"]
+            self._save_skips(skips | {"ids": ids, "back": set(), "block": block, "passed": set(passed), "was": [None, []]})
 
     def _skips(self) -> dict[str, Any]:
         """What :data:`_SKIPPED_GOALS` holds for today."""
@@ -815,7 +820,7 @@ class Repository:
         if not isinstance(saved, dict) or saved.get("date") != today:
             saved = {}
         sets = {key: set(saved.get(key, ())) for key in ("ids", "passed", "back")}
-        return {"date": today, "block": saved.get("block"), **sets}
+        return {"date": today, "block": saved.get("block"), "was": saved.get("was") or [None, []], **sets}
 
     def _save_skips(self, skips: dict[str, Any]) -> None:
         if skips != self._skips():

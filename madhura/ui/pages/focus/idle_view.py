@@ -261,6 +261,12 @@ class PlanCard(Card):
         self._fear_edited = False  # typed, and not saved to a goal yet
         self._held = False  # the goal on the card has gone, but the user is in the middle of a sentence
         self._aside: list[dict[str, Any]] = []  # words without a goal that wait for the card
+        self._used: tuple[int, dict[str, Any]] | None = None  # such words, and the block that has them now
+        self._fear_shown = ""  # the saved words the field was last filled with
+        self._keep_timer = QTimer(self)  # soon after the last key, so that a crash loses nothing
+        self._keep_timer.setSingleShot(True)
+        self._keep_timer.setInterval(1000)
+        self._keep_timer.timeout.connect(self.keep_words)
         self._fear_title = ""  # the title a filled-in (not typed) fear belongs to
 
         self.lock_in = Button("Lock in", "primary", icon="play", size="lg", parent=self)
@@ -413,6 +419,9 @@ class PlanCard(Card):
                 goal = self._goal_on_card()
                 self._set_fear(goal.fear if goal is not None else None)
                 self.keep_words()
+                if self._held:
+                    self._held = False
+                    self.sync_prefill(next_goal(self._ctx))
                 return True
         if obj is self.duration and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             nav = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End)
@@ -528,6 +537,7 @@ class PlanCard(Card):
 
     def _on_fear_edited(self, _text: str) -> None:
         self._fear_edited = True
+        self._keep_timer.start()
 
     def fear(self) -> str | None:
         """The user's own "What if I don't?": None = left alone (what they wrote for this task
@@ -539,7 +549,12 @@ class PlanCard(Card):
         """Show what the user wrote earlier for the title now in the task field."""
         self._fear_edited = False
         self._fear_title = self.task_field.text().strip().casefold()
-        self.fear_field.set_text(text or "")
+        self._fear_shown = text or ""
+        self.fear_field.set_text(self._fear_shown)
+
+    def _has_seen(self, goal: PlannedTask) -> bool:
+        """Whether typing here can mean to change the words of *goal*: the field showed them."""
+        return goal.fear is None or goal.fear == clean_fear(self._fear_shown)
 
     def _goal_on_card(self) -> PlannedTask | None:
         """The goal that the words on the card are about: the one it was filled with, finished or not,
@@ -562,7 +577,7 @@ class PlanCard(Card):
         try:
             self._held = False
             goal = self._goal_on_card() if typed else None
-            if goal is not None and (goal.id == self._planned_task_id or not goal.fear):
+            if goal is not None and (goal.id == self._planned_task_id or self._has_seen(goal)):
                 words = self.fear_field.text()
                 self._set_fear(words if words.strip() else goal.fear)  # an empty field removes nothing
                 save_words(self._ctx, goal.id, words)  # can bring the next goal
@@ -581,6 +596,9 @@ class PlanCard(Card):
 
     def keep_words(self) -> None:
         """Remember words that are not saved to a goal, so they are there again at the next start."""
+        self._keep_timer.stop()
+        if self._ctx.repo.closed:
+            return
         kept = [*([self._words_now()] if self.holds_words() else ()), *self._aside] or None
         if kept != self._ctx.repo.kv_get(UNSAVED_WORDS_KEY):
             self._ctx.repo.kv_set(UNSAVED_WORDS_KEY, kept)
@@ -605,11 +623,20 @@ class PlanCard(Card):
         self._fear_edited = True
         if type(kept.get("minutes")) is int:
             self.set_minutes(kept["minutes"])
+        self.keep_words()
         return True
+
+    def take_back(self) -> None:
+        """A block has ended: when it was too short to be saved, its words wait for the card again."""
+        used, self._used = self._used, None
+        if used is not None and self._ctx.repo.get_session(used[0]) is None:
+            self._aside.insert(0, used[1])
+            self.keep_words()
 
     def forget_words(self) -> None:
         """All data was deleted, so what was typed goes too."""
-        self._aside = []
+        self._aside, self._used = [], None
+        self._keep_timer.stop()
         self.prefill(None)
 
     def _on_focus_changed(self, _old: QWidget | None, new: QWidget | None) -> None:
@@ -856,6 +883,10 @@ class PlanCard(Card):
             # project (a mouse pick fills it first): apply the past task's project here too.
             project = self._picked_project(title)
         fear, typed = self.fear(), self._fear_edited
+        seen = task is None or self._has_seen(task)
+        if typed and not seen and not clean_fear(fear):
+            fear, typed = None, False  # the goal has words the user wasn't shown here: they stay
+        words = self._words_now() if task is None and self.holds_words() else None
         self._fear_edited = False  # this session gets them: nothing left to save when the card gives way to it
         sid = engine.start(
             title, self.minutes(), project, planned_task_id=task.id if task is not None else None, fear=fear
@@ -863,8 +894,9 @@ class PlanCard(Card):
         if sid is None:
             self._fear_edited = typed
             return None
-        if task is not None and typed and clean_fear(fear) != task.fear:
-            self._ctx.repo.update_task(task.id, fear=fear)  # the task keeps what was written here
+        self._used = (sid, words) if words is not None else None
+        if task is not None and typed:
+            save_words(self._ctx, task.id, fear or "", entered=seen)  # the task keeps what was written here
         self._set_fear(None)
         self.keep_words()
         self._held = False
@@ -2535,6 +2567,7 @@ class IdleView(PageScroll):
         *draft* — (title, minutes) the user typed into the break's "Next block" — is kept
         instead (see :meth:`PlanCard.set_draft`).
         """
+        self.plan_card.take_back()
         self.mark_dirty(("upnext", "plan", "header", "today"))
         if "upnext" in self._dirty:
             self.up_next.refresh()

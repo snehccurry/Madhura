@@ -979,6 +979,9 @@ class SettingsPage(PageScroll):
                 except Exception:  # noqa: BLE001 - a feature service must not block the reset
                     log.exception("%s.%s() after reset failed", type(service).__name__, method)
         ctx.attention.clear_quiet()
+        toasts = getattr(ctx.window, "toasts", None)
+        if toasts is not None:
+            toasts.clear()
         ctx.events.data_changed.emit("all")
         self._toast("All data was reset. A backup was saved first.", "success")
         return True

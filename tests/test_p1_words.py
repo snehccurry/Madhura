@@ -423,6 +423,128 @@ def test_older_words_that_were_replaced_can_be_put_back(ready: AppContext, field
     assert ready.engine.fear == ("They wait" if way != "another page" else None)
 
 
+@pytest.mark.parametrize("gone", ["hidden", "minimised"])
+def test_the_note_waits_until_the_window_is_back(ready: AppContext, gone: str) -> None:
+    """A session starts and Madhura shrinks to its mini timer before anybody could read the note."""
+    client, gym = _add(ready, "Client call", fear="They wait"), _add(ready, "Gym")
+    _type_words(ready, "I los")
+    _up(ready).row_for(gym).start_button.click()  # type: ignore[union-attr]
+    window, toasts = win_of(ready), win_of(ready).toasts
+    assert "They wait" in toasts.text()
+    toasts._timer.setInterval(50)  # noqa: SLF001
+    window.hide() if gone == "hidden" else window.showMinimized()
+    assert toasts.is_held()
+    QTest.qWait(150)
+    assert "They wait" in toasts.text()
+    assert window.flush_toasts() == ["New words saved for ‘Client call’. Before: “They wait”"]  # nor is it read
+    window.showNormal()
+    pump()
+    assert not toasts.is_held()
+    toasts.trigger_action()
+    assert _fear(ready, client) == "They wait"
+
+
+def test_undo_goes_back_to_what_was_written_on_purpose(ready: AppContext) -> None:
+    """Interrupted twice: still one note, with the last words the user entered."""
+    client, toasts = _add(ready, "Client call", fear="They wait"), win_of(ready).toasts
+    for words in ("I los", "I lose them"):
+        _type_words(ready, words)
+        _shortcut(ready, "Ctrl+2")
+        _shortcut(ready, "Ctrl+1")
+    assert _fear(ready, client) == "I lose them" and "Before: “They wait”" in toasts.text()
+    toasts.trigger_action()
+    assert _fear(ready, client) == "They wait" and not toasts.is_showing()
+
+
+def test_a_reset_takes_the_notes_with_it(ready: AppContext) -> None:
+    """Undo would write the old words on the first goal of the new start."""
+    _add(ready, "Client call", fear="They wait")
+    _type_words(ready, "I los")
+    window = win_of(ready)
+    window.show_page("settings")
+    assert "They wait" in window.toasts.text()
+    assert window.page("settings").reset_all_data()
+    assert window.toasts.text() == "All data was reset. A backup was saved first."
+    window.toasts.dismiss()
+    assert not window.toasts.is_showing() and window.flush_toasts() == []
+    assert not ready.repo.kv_get("plan_card_words")
+
+
+def test_undo_of_a_goal_that_is_gone_says_so(ready: AppContext) -> None:
+    client, toasts = _add(ready, "Client call", fear="They wait"), win_of(ready).toasts
+    _type_words(ready, "I los")
+    _shortcut(ready, "Ctrl+2")
+    ready.repo.delete_task(client)
+    toasts.trigger_action()
+    assert toasts.text() == "‘Client call’ was deleted. You had written: “They wait”"
+
+
+@pytest.mark.parametrize("end", ["abandon", "finish"])
+def test_a_block_that_was_too_short_gives_its_words_back(ready: AppContext, end: str) -> None:
+    card = _card(ready)
+    card.task_field.line_edit.selectAll()
+    QTest.keyClicks(card.task_field.line_edit, "Email Bob")
+    _type_words(ready, "Bob is angry")
+    for seconds, kept in ((20, True), (90, False)):
+        key(card.fear_field.line_edit, Qt.Key.Key_Return)
+        assert ready.engine.fear == "Bob is angry"
+        advance(ready, seconds)
+        getattr(ready.engine, end)()
+        pump()
+        assert (card.task_field.text(), card.fear_field.text()) == (("Email Bob", "Bob is angry") if kept else ("", ""))
+    assert ready.repo.fear_for_title("Email Bob") == "Bob is angry"
+
+
+@pytest.mark.parametrize("typed", ["x", ""])
+def test_words_of_a_goal_the_card_did_not_show_are_not_replaced(ready: AppContext, typed: str) -> None:
+    """Only the title that was typed matches a goal further down."""
+    _add(ready, "Client call")
+    gym, card = _add(ready, "Gym", fear="My back hurts"), _card(ready)
+    card.task_field.line_edit.selectAll()
+    QTest.keyClicks(card.task_field.line_edit, "Gym")
+    _type_words(ready, "x")
+    if not typed:
+        QTest.keyClick(card.fear_field.line_edit, Qt.Key.Key_Backspace)
+    key(card.fear_field.line_edit, Qt.Key.Key_Return)
+    assert ready.engine.planned_task_id == gym
+    assert _fear(ready, gym) == ready.engine.fear == (typed or "My back hurts")
+    if typed:
+        assert "Before: “My back hurts”" in _toast(ready)
+        win_of(ready).toasts.trigger_action()
+        assert _fear(ready, gym) == ready.engine.fear == "My back hurts"
+
+
+def test_esc_lets_the_card_go_on_when_its_goal_is_done(ready: AppContext) -> None:
+    client, gym = _add(ready, "Client call"), _add(ready, "Gym")
+    _type_words(ready)
+    _ai(ready, "change_goal", id=client, done=True)
+    assert _card(ready).task_field.text() == "Client call"
+    key(_card(ready).fear_field.line_edit, Qt.Key.Key_Escape)
+    assert _card(ready).planned_task_id() == gym and _fear(ready, client) is None
+
+
+def test_words_on_the_card_are_safe_a_moment_after_the_last_key(ready: AppContext) -> None:
+    """For a crash: nothing else was clicked or left."""
+    _add(ready, "Client call")
+    _card(ready)._keep_timer.setInterval(20)  # noqa: SLF001
+    _type_words(ready)
+    QTest.qWait(80)
+    assert ready.repo.kv_get("plan_card_words")[0]["words"] == WORDS  # type: ignore[index]
+
+
+def test_words_added_to_a_goal_named_as_the_next_block_are_saved(ready: AppContext) -> None:
+    client, card = _add(ready, "Client call", fear="They wait"), _card(ready)
+    _break_picker(ready)
+    field = page_of(ready).active_view.next_field.line_edit
+    field.selectAll()
+    QTest.keyClicks(field, "Client call")
+    _back_to_idle(ready)
+    assert card.fear_field.text() == "They wait"
+    _type_words(ready, "They wait and leave")
+    _shortcut(ready, "Ctrl+2")
+    assert _fear(ready, client) == "They wait and leave"
+
+
 @pytest.mark.parametrize("field", ["the card", "the row"])
 def test_words_that_are_entered_need_no_note(ready: AppContext, field: str) -> None:
     client = _add(ready, "Client call", fear="They wait")

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QObject, QTimer
 
 from madhura.core.days import logical_date
-from madhura.core.models import Outcome, Session, clean_fear
+from madhura.core.models import Outcome, PlannedTask, Session, clean_fear
 from madhura.core.streaks import day_streak
 from madhura.core.timefmt import fmt_duration
 from madhura.ui.widgets.toast import UNDO_TEXT, WORDS
@@ -131,15 +131,27 @@ def save_words(ctx: AppContext, goal_id: int, words: str, *, entered: bool = Fal
         return True
     _put_words(ctx, goal.id, fear)
     if before is not None and not entered and ctx.window is not None:
-
-        def undo() -> None:
-            now = ctx.repo.get_task(goal.id)
-            if now is not None and now.fear == fear:  # not when they were written anew meanwhile
-                _put_words(ctx, goal.id, before)
-
-        text = f"New words saved for {quote(goal.title)}. Before: “{before}”"
-        ctx.window.show_toast(text, WORDS, UNDO_TEXT, undo, wait=True)
+        _offer_before(ctx, goal, before)
     return True
+
+
+def _offer_before(ctx: AppContext, goal: PlannedTask, before: str) -> None:
+    """The note with the words a goal had *before*. While it is there, later changes keep it as it is:
+    what it shows is what the user last wrote on purpose."""
+    window: Any = ctx.window
+    notes: dict[int, Any] = ctx.flags.setdefault("words_notes", {})
+    is_pending = getattr(getattr(window, "toasts", None), "is_pending", None)
+    if goal.id in notes and callable(is_pending) and is_pending(notes[goal.id]):
+        return
+
+    def undo() -> None:
+        if ctx.repo.get_task(goal.id) is not None:
+            _put_words(ctx, goal.id, before)
+        else:
+            window.show_toast(f"{quote(goal.title)} was deleted. You had written: “{before}”", WORDS)
+
+    text = f"New words saved for {quote(goal.title)}. Before: “{before}”"
+    notes[goal.id] = window.show_toast(text, WORDS, UNDO_TEXT, undo, wait=True)
 
 
 def _put_words(ctx: AppContext, goal_id: int, fear: str | None) -> None:

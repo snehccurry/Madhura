@@ -326,6 +326,10 @@ class ToastHost(QObject):
         """Token of the visible toast (None if none)."""
         return self._current
 
+    def is_pending(self, token: int) -> bool:
+        """True while the toast *token* is on screen or waits for its turn."""
+        return token == self._current or any(token == item[0] for item in self._waiting)
+
     def is_showing(self) -> bool:
         """True while a toast is visible."""
         return self._current is not None
@@ -378,6 +382,14 @@ class ToastHost(QObject):
         if unseen:
             QTimer.singleShot(_CANCELLED_QUIT_MS, self, self._show_waiting)  # still running: their turn
         return unseen
+
+    def clear(self) -> None:
+        """All data was deleted: every note goes, those with the user's words too. Their Undo would
+        write to a goal that is no longer there, or to a new one."""
+        waiting, self._waiting = self._waiting, []
+        self._end(expired=True, animate=False)
+        for item in waiting:
+            self.expired.emit(item[0])
 
     # ------------------------------------------------------------------ internals
     def _rest_pos(self) -> QPoint:
@@ -446,6 +458,15 @@ class ToastHost(QObject):
             self._on_screen.start()
         self._timer.start(self._remaining)
 
+    def _hold_words(self) -> None:
+        """The window went away while a note with the user's words was showing (a session starts and
+        Madhura shrinks to its mini timer, for example): the note starts again when it is back."""
+        if self._words is not None and not self._held and not self.window_on_screen():
+            self._timer.stop()
+            self._held = True
+            self._remaining = max(1000, self._words[-1])
+            self._on_screen.invalidate()
+
     def _release_held(self) -> None:
         if self._held and self._current is not None and self.window_on_screen():
             self._held = False
@@ -486,4 +507,6 @@ class ToastHost(QObject):
         if self._held and kind in (QEvent.Type.Show, QEvent.Type.WindowStateChange):
             # Shown / restored: start the countdown once the state change has settled.
             QTimer.singleShot(0, self, self._release_held)
+        elif self._words is not None and kind in (QEvent.Type.Hide, QEvent.Type.WindowStateChange):
+            self._hold_words()
         return False

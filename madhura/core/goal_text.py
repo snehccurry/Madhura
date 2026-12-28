@@ -131,10 +131,7 @@ def _take_person(text: str, people: Collection[str]) -> tuple[str, str | None]:
             return before, name
         # "@Riya lunch" is lunch, with Riya; "@Riya Sen lunch" can be a longer name and keeps its words
         goal = after.lstrip()
-        # (not when the full name is known, or when there is one word after a known name)
-        known = _known(words, people)
-        whole = known is not None and (" " in known or len(goal.split()) == 1)
-        surname = goal[:1].isupper() and not re.match(r"[A-Z]{2,}\b", goal) and not whole
+        surname = goal[:1].isupper() and not re.match(r"[A-Z]{2,}\b", goal) and " " not in name
         cut = not before.strip() and goal != after and not surname and not _GOES_ON.match(goal)
         return (after if cut else before + words), name
     for match in _WITH.finditer(text):
