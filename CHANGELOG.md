@@ -4,7 +4,7 @@ All notable changes to Madhura are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [2.3.0] — unreleased
+## [2.3.0] — 2026-12-28
 
 Plan your day by talking to Claude or Codex, see why it matters in every reminder, and sessions that never pause by themselves.
 
