@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,11 @@ from test_o_support import octx  # noqa: F401
 from madhura.connector import clients
 from madhura.connector.clients import CONNECTED, NOT_CONNECTED, NOT_INSTALLED, OUTDATED, ClientError
 from madhura.context import AppContext
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10: Madhura says that Codex needs 3.11
+    tomllib = None  # type: ignore[assignment]
 
 COMMAND = [r"D:\Apps\Madhura 2\Madhura.exe", "--mcp"]
 CLAUDE = {c.key: c for c in clients.CLIENTS}["claude"]
@@ -98,6 +102,8 @@ trust_level = "trusted"
 
 @pytest.fixture
 def codex_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    if tomllib is None:
+        pytest.skip("Codex's settings are read from Python 3.11 on")
     path = tmp_path / ".codex" / "config.toml"
     path.parent.mkdir()
     monkeypatch.setattr(clients, "codex_config_file", lambda: path)
