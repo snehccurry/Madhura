@@ -866,4 +866,4 @@ def test_a_long_toast_wraps_and_stays_long_enough_to_read(qtbot) -> None:  # typ
     assert w.geometry().bottom() == bottom and win.rect().contains(w.geometry().marginsRemoved(QMargins(14, 14, 14, 14)))
     assert host._timer.remainingTime() > 5000  # noqa: SLF001
     host.show("Saved")
-    assert w.height() == one_line and host._timer.remainingTime() <= 4000  # noqa: SLF001
+    assert w.height() == one_line and host._timer.remainingTime() < 5000  # noqa: SLF001 - 4 s, and Qt may add 5 %
