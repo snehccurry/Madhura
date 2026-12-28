@@ -415,7 +415,8 @@ sequenceDiagram
 - **`madhura/connector/`** is the side the AI app starts. `server.py` speaks MCP on stdin/stdout, both
   the `initialize` handshake (2024-11-05 to 2025-11-25) and the 2026-07-28 style with
   `server/discover`. `catalog.py` holds the tools, prompts and instructions. `link.py` passes a call
-  through the single-instance socket and opens Madhura when it isn't running.
+  through the single-instance socket and opens Madhura when it isn't running. On Windows it starts
+  outside the AI app's job, through Explorer if need be, so that it stays open when that app closes.
 - **That process never opens the database or settings.** The Windows Store version of Claude runs its
   helpers in a sandbox with a private copy of AppData, so a second writer could split the data.
 - **`services/connector.py`** runs in the app, on the GUI thread, and follows the same rules as the

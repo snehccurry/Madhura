@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from test_o_support import advance, octx  # noqa: F401
 from test_shell_support import shell, tray_shell  # noqa: F401
 
-from madhura.connector import catalog
+from madhura.connector import catalog, link
 from madhura.context import AppContext
 from madhura.services.connector import SWITCHED_OFF, ConnectorService, client_label
 
@@ -411,3 +415,32 @@ def test_an_open_habit_sheet_keeps_what_was_saved_meanwhile(ai: Caller) -> None:
         assert (saved.cue, saved.time, saved.fear) == ("After waking up", "07:30", HAIR)
     finally:
         host.deleteLater()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows jobs and Explorer")
+@pytest.mark.parametrize(
+    ("job", "own_folder", "expected"),
+    [
+        ("open", False, "Madhura.exe --minimized"),
+        ("closed", False, "explorer.exe Madhura.exe"),
+        ("closed", True, "Madhura.exe --minimized"),  # Explorer can't pass the folder on
+    ],
+)
+def test_a_closed_madhura_is_opened_outside_the_ai_apps_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, job: str, own_folder: bool, expected: str
+) -> None:
+    """Some AI apps end everything in their job when they close; Madhura must not go with them."""
+    started: list[str] = []
+
+    def popen(command: list[str], *, creationflags: int = 0, **_kwargs: object) -> None:
+        if job == "closed" and creationflags & subprocess.CREATE_BREAKAWAY_FROM_JOB:
+            raise PermissionError(13, "Access is denied")
+        started.append(" ".join([os.path.basename(command[0]), *(os.path.basename(a) for a in command[1:])]))
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\Madhura\Madhura.exe")
+    monkeypatch.setattr(link.subprocess, "Popen", popen)
+    monkeypatch.setattr(link, "_in_store_package", lambda: False)
+    monkeypatch.setattr(link.paths, "custom_data_dir", lambda: tmp_path if own_folder else None)
+    assert link.open_madhura() is True
+    assert started == [expected]

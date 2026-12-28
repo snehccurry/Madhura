@@ -113,6 +113,12 @@ def _in_store_package() -> bool:
         return False
 
 
+def _open_with_explorer(env: dict[str, str]) -> None:
+    """Windows starts Madhura as if the user had clicked it: outside the AI app's package and job."""
+    explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
+    subprocess.Popen([explorer, sys.executable], env=env, close_fds=True)
+
+
 def open_madhura() -> bool:
     """Start Madhura in the tray, on its own, outside the AI app. True when it was started."""
     if not getattr(sys, "frozen", False):
@@ -126,16 +132,17 @@ def open_madhura() -> bool:
             if _in_store_package():
                 if paths.custom_data_dir() is not None:
                     return False  # Explorer can't pass the folder on, and the wrong plan would open
-                # Explorer starts it as the user would, outside the Store app's package.
-                explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")
-                subprocess.Popen([explorer, sys.executable], env=env, close_fds=True)
+                _open_with_explorer(env)
                 return True
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
             command = [sys.executable, "--minimized"]
             try:
                 subprocess.Popen(command, env=env, close_fds=True, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB)
-            except OSError:  # the AI app's job doesn't allow breaking away
-                subprocess.Popen(command, env=env, close_fds=True, creationflags=flags)
+            except PermissionError:  # the AI app's job lets nothing out, and may end all in it when it closes
+                if paths.custom_data_dir() is None:
+                    _open_with_explorer(env)
+                else:
+                    subprocess.Popen(command, env=env, close_fds=True, creationflags=flags)
             return True
         null = subprocess.DEVNULL
         subprocess.Popen(
