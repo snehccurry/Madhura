@@ -6,6 +6,8 @@
 
 <p><strong>Plan the hour. Stay with it.</strong></p>
 
+<p>Made by <a href="https://longai-industries.pages.dev/">Longai Industries</a> · Abhay Gaur and Aman Jaiswal</p>
+
 <p>A calm, intentional focus companion for your desktop.<br>
 Decide what the next block of time is for, then let Madhura quietly help you stay with it.</p>
 
@@ -547,7 +549,7 @@ Have another idea? [Open an issue](https://github.com/snehccurry/Madhura/issues)
 
 ## Credits & license
 
-- Built by Abhay Gaur, founder of [Longai Industries](https://longai-industries.pages.dev/). Copyright © 2026 Федор Глеб | Abhay/Abhi Gaur. Released under the [MIT License](LICENSE).
+- Made by [Longai Industries](https://longai-industries.pages.dev/): [Abhay Gaur](https://github.com/snehccurry), founder, and [Aman Jaiswal](https://github.com/Aman-2107). Copyright © 2026 Longai Industries: Федор Глеб | Abhay/Abhi Gaur, and Aman Jaiswal. Released under the [MIT License](LICENSE).
 - Notification sound: *"New Notification 041"* by **Universfield** via [Pixabay](https://pixabay.com/).
 - Typeface on Linux and macOS: [Inter](https://rsms.me/inter/) by The Inter Project Authors, bundled under the [SIL Open Font License 1.1](madhura/assets/fonts/OFL.txt). Windows uses Segoe UI.
 - Built with [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/). The Windows build bundles Qt and PySide6, which are available under the LGPLv3.

@@ -1009,7 +1009,7 @@ class SettingsPage(PageScroll):
         self.shortcuts_button = Button("View shortcuts", "secondary", icon="keyboard")
         self.shortcuts_button.clicked.connect(self.show_shortcuts)
         g.add("Keyboard shortcuts", "Press ? anywhere in Madhura.", self.shortcuts_button)
-        g.add("Credits", "Original Madhura by Abhay Gaur.\nNotification sound by Universfield via Pixabay.")
+        g.add("Credits", "Made by Longai Industries: Abhay Gaur and Aman Jaiswal.\nNotification sound by Universfield via Pixabay.")
         g.add("License", "Free and open-source software.", Label("MIT License", "caption"))
 
     def show_shortcuts(self) -> None:

@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-authors = [{ name = "Abhay Gaur" }]
+authors = [{ name = "Abhay Gaur" }, { name = "Aman Jaiswal" }]
 keywords = ["focus", "pomodoro", "productivity", "habits", "timer", "deep work", "desktop"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",

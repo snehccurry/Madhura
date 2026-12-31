@@ -838,7 +838,7 @@ def test_about_group(s_shell: AppContext, qtbot) -> None:
     win = win_of(s_shell)
     assert page.about_header.version_label.text() == f"Version {__version__}"
     texts = " ".join(lbl.text() for lbl in page.groups["About"].findChildren(type(page.about_header.version_label).__mro__[1]))
-    for needle in ("Universfield", "Pixabay", "Abhay Gaur", "MIT License"):
+    for needle in ("Universfield", "Pixabay", "Longai Industries", "Abhay Gaur", "Aman Jaiswal", "MIT License"):
         assert needle in texts
     qtbot.mouseClick(page.shortcuts_button, Qt.MouseButton.LeftButton)
     pump()

@@ -31,7 +31,7 @@ NAME = "Madhura"
 #: macOS bundle identifier (also the LaunchAgent label, see madhura/platform/autostart.py).
 BUNDLE_ID = "io.github.snehccurry.madhura"
 #: Windows version resource "CompanyName"; left out of the resource while blank.
-COMPANY = ""
+COMPANY = "Longai Industries"
 
 
 def _version() -> str:

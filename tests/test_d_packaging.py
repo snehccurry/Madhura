@@ -233,7 +233,7 @@ def test_pyinstaller_spec(spec: SimpleNamespace) -> None:
         text = str(resource)
         for key, value in (("FileDescription", "Madhura"), ("ProductName", "Madhura"), ("ProductVersion", madhura.__version__)):
             assert f"StringStruct('{key}', '{value}')" in text
-        assert "CompanyName" not in text  # blank → left out
+        assert "StringStruct('CompanyName', 'Longai Industries')" in text
     else:
         assert exe["version"] is None
     collect = calls["COLLECT"].kwargs
