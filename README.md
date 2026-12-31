@@ -61,6 +61,28 @@ Madhura is built on a few promises:
 
 Madhura 2.0 is a complete rebuild of the original app. See [what changed](CHANGELOG.md).
 
+## Made with ADHD in mind
+
+Madhura is a focus tool for anyone whose hours slip away, and many people with ADHD find it
+helpful. These are struggles people with ADHD often describe, and the parts of Madhura built for them:
+
+| If this sounds like you | Madhura helps with |
+| --- | --- |
+| **Time slips away.** An hour feels like ten minutes, until it's gone. | The [mini timer](#check-ins--the-mini-timer) keeps the minutes left in the corner of your screen, and every block shows when it ends (*"Ends at 11:50"*). Goal reminders can come 5, 10 or 15 minutes early. |
+| **Starting is the hardest part.** | You name **one thing** and press *Lock in*. Nudges offer your next task in one click, and the wrap-up lets you set tomorrow's first block the night before. |
+| **Your attention wanders off without you noticing.** | A quiet [check-in](#check-ins--the-mini-timer) asks *"Still on it?"*, every 7 minutes by default and as often as every 30 seconds. *Focusing back* counts as a win, because noticing is the skill. |
+| **Thoughts pop up mid-task.** | Press <kbd>C</kbd> and drop it in the **parking lot**. It's kept for later, and you get straight back to work. |
+| **The day drifts between tasks.** | [Planning nudges](#planning-nudges) ask *"What's next?"* between blocks, from a gentle panel to a firm window. |
+| **Gentle reminders are easy to ignore.** | [Strict mode](#strict-mode) covers the screen between blocks until you choose what's next, with a limited rest budget. |
+| **Knowing why it matters only helps if you remember it.** | Write [*"What if I don't?"*](#what-if-i-dont) in your own words, and Madhura shows it with every reminder about that thing. |
+| **Daily routines fall through the cracks.** | [Habits](#habits) come with cues and reminders at the right time. If you connect Claude, telling it *"I took my meds"* checks off that habit. |
+| **One missed day makes you give up.** | Streaks are forgiving: *skip today* never breaks one, a missed day reads *"don't miss twice"*, and there are no red grades. |
+| **Too many interruptions are overwhelming.** | Check-ins space out while you're focused, panels never steal your keyboard, and *Quiet for 1 hour* and *Reduce motion* are a click away. |
+| **Planning the day feels like a task of its own.** | Ask Claude or Codex to [plan your day](#talk-to-claude-or-codex): it looks at your goals, habits and free hours and talks it through with you. |
+
+Madhura is not a medical product. It doesn't diagnose or treat ADHD, and it doesn't replace care
+from a doctor or therapist.
+
 ## Screenshots
 
 Framed mockups of the real app, rendered from the screenshots in [`docs/screenshots/`](docs/screenshots) (demo data).
